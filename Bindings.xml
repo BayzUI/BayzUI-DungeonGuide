@@ -1,0 +1,11 @@
+<Bindings>
+  <Binding name="BAYZUIDUNGEONGUIDE_TOGGLE" header="BAYZUIDUNGEONGUIDE" category="ADDONS">
+    BayzUI_DungeonGuide_Toggle()
+  </Binding>
+  <Binding name="BAYZUIDUNGEONGUIDE_NEXT" category="ADDONS">
+    BayzUI_DungeonGuide_MarkNext()
+  </Binding>
+  <Binding name="BAYZUIDUNGEONGUIDE_ANNOUNCE" category="ADDONS">
+    BayzUI_DungeonGuide_Announce()
+  </Binding>
+</Bindings>

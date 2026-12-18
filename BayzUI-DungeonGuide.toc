@@ -1,0 +1,67 @@
+## Interface: 16001
+## Title: BayzUI - Dungeon Guide
+## Title-enUS: BayzUI - Dungeon Guide
+## Title-koKR: BayzUI - Dungeon Guide
+## Title-deDE: BayzUI - Dungeon Guide
+## Title-frFR: BayzUI - Dungeon Guide
+## Title-esES: BayzUI - Dungeon Guide
+## Title-esMX: BayzUI - Dungeon Guide
+## Title-ruRU: BayzUI - Dungeon Guide
+## Title-zhCN: BayzUI - Dungeon Guide
+## Title-zhTW: BayzUI - Dungeon Guide
+## Notes: Dungeon route overlay for WoW Forever: map, boss order, auto check, entrance arrow.
+## Notes-enUS: Dungeon route overlay for WoW Forever: map, boss order, auto check, entrance arrow.
+## Notes-koKR: 와우 포에버 던전 공략 길잡이 - 지도 위 진행 경로, 보스 순서, 자동 체크, 입구 화살표
+## Notes-deDE: Dungeon-Routen-Overlay für WoW Forever: Karte, Boss-Reihenfolge, Auto-Check, Eingangspfeil.
+## Notes-frFR: Superposition de route de donjon pour WoW Forever : carte, ordre des boss, vérification auto, flèche d'entrée.
+## Notes-esES: Superposición de ruta de mazmorra para WoW Forever: mapa, orden de jefes, verificación automática, flecha de entrada.
+## Notes-esMX: Superposición de ruta de mazmorra para WoW Forever: mapa, orden de jefes, verificación automática, flecha de entrada.
+## Notes-ruRU: Путеводитель по подземельям для WoW Forever: карта, порядок боссов, авто-отметка, стрелка ко входу.
+## Notes-zhCN: WoW Forever 地下城路线叠加层：地图、首领顺序、自动勾选、入口箭头。
+## Notes-zhTW: WoW Forever 地城路線疊加層：地圖、首領順序、自動勾選、入口箭頭。
+## OptionalDeps: BayzUI-Data
+## Author: BayzUI
+## Version: 1.0.0
+## Category: BayzUI
+## X-Donate: https://buymeacoffee.com/qqhrqqhr2
+## IconTexture: Interface\AddOns\BayzUI-DungeonGuide\Media\icon
+## AddonCompartmentFunc: BayzUI_DungeonGuide_OnAddonCompartmentClick
+## X-Curse-Project-ID: 1728502
+## X-License: GPL-3.0
+## X-Credits: Classic-DB (CMaNGOS, GPL-3.0)
+## X-Website: https://github.com/BayzUI/BayzUI-DungeonGuide
+## SavedVariables: BayzUI_DungeonGuideDB, BayzUI_SharedData, BayzUI_ShareStore_DungeonGuide
+## SavedVariablesPerCharacter: BayzUI_DungeonGuideCharDB
+
+Libs\BayzUIGamePad\GamePad.lua
+Libs\BayzUISkin\Skin.lua
+Libs\BayzUIShare\Share.lua
+Libs\BayzUIWaypointArrow\WaypointArrow.lua
+Libs\BayzUISettings\Settings.lua
+Core\Locales.lua
+Core\UIKit.lua
+Core\Init.lua
+Core\WorldMapDock.lua
+Data\DungeonData.lua
+Data\DungeonMembers.lua
+Data\MinimapData.lua
+Data\RoutePaths.lua
+Data\Views3D.lua
+Data\FloorAreas.lua
+Data\LocationAnchors.lua
+Data\LootNames.lua
+Modules\ProgressTracker.lua
+Modules\PlayerTracker.lua
+Modules\DungeonSettlement.lua
+Modules\ForeverCompanion.lua
+Modules\EntranceArrow.lua
+UI\DungeonMapWindow.lua
+UI\DungeonExtras.lua
+UI\Map3D.lua
+UI\LanguageDropdown.lua
+UI\OptionsWindow.lua
+UI\HUD.lua
+UI\WorldMapPins.lua
+UI\WorldMapDockSearch.lua
+UI\WorldMap.xml
+UI\LauncherIcon.lua
