@@ -8,4 +8,7 @@
   <Binding name="BAYZUIDUNGEONGUIDE_ANNOUNCE" category="ADDONS">
     BayzUI_DungeonGuide_Announce()
   </Binding>
+  <Binding name="BAYZUIDUNGEONGUIDE_FIELD_MAP" category="ADDONS">
+    BayzUI_DungeonGuide_ToggleFieldMap()
+  </Binding>
 </Bindings>

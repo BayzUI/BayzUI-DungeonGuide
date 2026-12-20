@@ -16,11 +16,46 @@ local function tr(ko, en)
 end
 
 local function safeStr(v)
-    return ns.CoerceSafeString and ns.CoerceSafeString(v) or (type(v) == "string" and v ~= "" and v or nil)
+    if ns.CoerceSafeString then
+        local s = ns.CoerceSafeString(v)
+        return (s and s ~= "") and s or nil
+    end
+    return (type(v) == "string" and v ~= "") and v or nil
 end
 
 local function safeNum(v)
-    return ns.CoerceSafeNumber and ns.CoerceSafeNumber(v) or (type(v) == "number" and v or nil)
+    if ns.CoerceSafeNumber then
+        return ns.CoerceSafeNumber(v)
+    end
+    return type(v) == "number" and v or nil
+end
+
+local function safeBool(v)
+    if ns.IsTruthySafeValue then
+        return ns.IsTruthySafeValue(v)
+    end
+    return v == true
+end
+
+local function safeCall(fn, ...)
+    if type(fn) ~= "function" then return end
+    if ns.UnwrapSafeValue then
+        return ns.UnwrapSafeValue(fn, ...)
+    end
+    local function pass(ok, ...)
+        if ok then return ... end
+    end
+    return pass(pcall(fn, ...))
+end
+
+local function stripHyperlinks(s)
+    if type(s) ~= "string" then return "" end
+    s = s:gsub("|c%x%x%x%x%x%x%x%x", "")
+    s = s:gsub("|cn[^:]+:", "")
+    s = s:gsub("|H.-|h", "")
+    s = s:gsub("|h", "")
+    s = s:gsub("|r", "")
+    return s
 end
 
 local function rollStore()
@@ -50,13 +85,20 @@ function FC.RecordRollLine(rawMsg)
     local msg = safeStr(rawMsg)
     if not msg then return false end
     msg = stripLootTags(msg)
-    local link = msg:match("(|c%x+|Hitem:[^|]+|h%[[^%]]+%]|h|r)") or msg:match("(|Hitem:[^|]+|h%[[^%]]+%]|h)")
+    local link = msg:match("(|c%x%x%x%x%x%x%x%x|Hitem:[^|]+|h%[[^%]]+%]|h|r)")
+        or msg:match("(|cn[^:]+:|Hitem:[^|]+|h%[[^%]]+%]|h|r)")
+        or msg:match("(|Hitem:[^|]+|h%[[^%]]+%]|h)")
     if not link then return false end
-    local rollVal = tonumber(msg:match("(%d+)%s*%(1%-100%)")) or tonumber(msg:match(":%s*(%d+)")) or tonumber(msg:match("주사위.-(%d+)"))
-    local action, actionLabel, color = classifyRollAction(msg)
+    local plain = stripHyperlinks(msg)
+    local rollText = plain:gsub("%[[^%]]+%]", "")
+    local rollVal = tonumber(rollText:match("(%d+)%s*%(1%-100%)"))
+        or tonumber(rollText:match("Roll%s*%-%s*(%d+)"))
+        or tonumber(rollText:match(":%s*(%d+)"))
+        or tonumber(rollText:match("주사위.-(%d+)"))
+    local action, actionLabel, color = classifyRollAction(rollText)
     if not action then return false end
 
-    if action == "WIN" and not (msg:find("주사위", 1, true) or msg:lower():find("won:", 1, true)) then
+    if action == "WIN" and not (rollText:find("주사위", 1, true) or rollText:lower():find("won:", 1, true)) then
         return false
     end
     local store = rollStore()
@@ -175,12 +217,13 @@ FC.SUMMON_BOSS_HINTS = {
 
 function FC.GetBossSummonHint(dungeonKey, step)
     if type(step) ~= "table" then return nil end
+    local dKey = type(dungeonKey) == "table" and dungeonKey.key or dungeonKey
     local id = string.lower(tostring(step.id or ""))
     local en = string.lower(tostring((step.name and step.name.en) or ""))
     local ko = tostring((step.name and step.name.ko) or "")
-    if en:find("lyn", 1, true) or ko:find("린", 1, true) then
+    if dKey == "dala" and (en:find("lyn", 1, true) or ko:find("린", 1, true)) then
         return tr(FC.SUMMON_BOSS_HINTS.lyn.ko, FC.SUMMON_BOSS_HINTS.lyn.en)
-    elseif en:find("umbrinoth", 1, true) or id == "s9" and dungeonKey == "barrow-deeps" then
+    elseif en:find("umbrinoth", 1, true) or (id == "s9" and dKey == "barrow-deeps") then
         return tr(FC.SUMMON_BOSS_HINTS.umbrinoth.ko, FC.SUMMON_BOSS_HINTS.umbrinoth.en)
     elseif en:find("gharalis", 1, true) then
         return tr(FC.SUMMON_BOSS_HINTS.gharalis.ko, FC.SUMMON_BOSS_HINTS.gharalis.en)
@@ -220,11 +263,11 @@ local FILTER_ORDER = { "all", "usable", "resist", "tier1", "wish" }
 
 local CLASS_ARMOR = {
     WARRIOR = { [1]=true, [2]=true, [3]=true, [4]=true, [6]=true },
-    PALADIN = { [1]=true, [2]=true, [3]=true, [4]=true, [6]=true },
+    PALADIN = { [1]=true, [2]=true, [3]=true, [4]=true, [6]=true, [7]=true },
     HUNTER  = { [1]=true, [2]=true, [3]=true },
-    SHAMAN  = { [1]=true, [2]=true, [3]=true, [6]=true },
+    SHAMAN  = { [1]=true, [2]=true, [3]=true, [6]=true, [9]=true },
     ROGUE   = { [1]=true, [2]=true },
-    DRUID   = { [1]=true, [2]=true },
+    DRUID   = { [1]=true, [2]=true, [8]=true },
     PRIEST  = { [1]=true },
     MAGE    = { [1]=true },
     WARLOCK = { [1]=true },
@@ -276,9 +319,19 @@ function FC.IsWishlisted(itemID)
     itemID = safeNum(itemID)
     if not itemID then return false end
     local bgf = rawget(_G, "BayzUI_BestGear")
-    if type(bgf) == "table" and type(bgf.Compare) == "table" and type(bgf.Compare.IsWish) == "function" then
-        local ok, w = pcall(bgf.Compare.IsWish, itemID)
-        if ok and w then return true end
+    if type(bgf) == "table" then
+        if type(bgf.Compare) == "table" and type(bgf.Compare.IsWish) == "function" then
+            local w = safeCall(bgf.Compare.IsWish, itemID)
+            if safeBool(w) then return true end
+        end
+        if type(bgf.Forever) == "table" and type(bgf.Forever.IsWishlisted) == "function" then
+            local w = safeCall(bgf.Forever.IsWishlisted, itemID)
+            if safeBool(w) then return true end
+        end
+        if type(bgf.IsReviewWish) == "function" then
+            local w = safeCall(bgf.IsReviewWish, itemID)
+            if safeBool(w) then return true end
+        end
     end
     return ns.db and type(ns.db.lootWishlist) == "table" and ns.db.lootWishlist[itemID] == true
 end
@@ -300,6 +353,8 @@ end
 
 local function itemMatchesFilter(itemID, mode, cls)
     if mode == "all" then return true end
+    itemID = safeNum(itemID)
+    if not itemID then return false end
     if mode == "wish" then return FC.IsWishlisted(itemID) end
     if mode == "tier1" then
         local grp = TIER1_TOKEN_IDS[itemID]
@@ -310,10 +365,16 @@ local function itemMatchesFilter(itemID, mode, cls)
     local getInfo = (C_Item and C_Item.GetItemInfo) or GetItemInfo
     local getStats = (C_Item and C_Item.GetItemStats) or GetItemStats
     if mode == "resist" and type(getStats) == "function" then
-        local ok, stats = pcall(getStats, "item:" .. tostring(itemID))
-        if ok and type(stats) == "table" then
+        local stats = safeCall(getStats, "item:" .. tostring(itemID))
+        if (not ns.IsReadableValue or ns.IsReadableValue(stats)) and type(stats) == "table" then
             for k, v in pairs(stats) do
-                if type(k) == "string" and k:find("RESISTANCE", 1, true) and (tonumber(v) or 0) > 0 then
+                local ks = safeStr(k)
+                local vn = safeNum(v)
+                if not vn then
+                    local vs = safeStr(v)
+                    if vs then vn = tonumber(vs) end
+                end
+                if ks and ks:find("RESISTANCE", 1, true) and vn and vn > 0 then
                     return true
                 end
             end
@@ -321,9 +382,12 @@ local function itemMatchesFilter(itemID, mode, cls)
         return false
     end
     if mode == "usable" and type(getInfo) == "function" then
-        local ok, name, _, _, _, _, _, _, _, equipLoc, _, _, classID, subClassID = pcall(getInfo, itemID)
-        if not ok or not name then return true end
-        if classID == 4 then
+        local name, _, _, _, _, _, _, _, equipLoc, _, _, classID, subClassID = safeCall(getInfo, itemID)
+        name = safeStr(name)
+        classID = safeNum(classID)
+        subClassID = safeNum(subClassID)
+        if not name then return true end
+        if classID == 4 and subClassID then
             if subClassID == 0 then return true end
             local allowed = cls and CLASS_ARMOR[cls]
             if allowed then return allowed[subClassID] == true end
@@ -338,8 +402,8 @@ function FC.FilterLoot(ids, modeOverride)
     if mode == "all" or type(ids) ~= "table" then return ids end
     local cls
     if type(UnitClass) == "function" then
-        local ok, _, c = pcall(UnitClass, "player")
-        if ok then cls = safeStr(c) end
+        local _, c = safeCall(UnitClass, "player")
+        cls = safeStr(c)
     end
     local out = {}
     for _, id in ipairs(ids) do
@@ -489,9 +553,14 @@ end
 function FC.OpenDungeonLFG(dungeon)
     if not dungeon then return false end
     local name = ns.GetLocalizedText and ns.GetLocalizedText(dungeon.name) or dungeon.key
+    local gfKey = GF_KEY_MAP[dungeon.key] or dungeon.key
+    local gfApi = rawget(_G, "BayzUI_GroupFinderAPI")
+    if type(gfApi) == "table" and type(gfApi.OpenForDungeon) == "function" then
+        local okApi, handled = pcall(gfApi.OpenForDungeon, gfKey, name)
+        if okApi and handled ~= false then return true end
+    end
     local gf = rawget(_G, "BayzUI_GroupFinder")
     if type(gf) == "table" then
-        local gfKey = GF_KEY_MAP[dungeon.key] or dungeon.key
         if type(gf.OpenForDungeon) == "function" then
             pcall(gf.OpenForDungeon, gfKey, name)
             return true
@@ -557,7 +626,12 @@ function FC.SampleOutdoorSMDoor(mapID, x, y)
     mapID, x, y = safeNum(mapID), safeNum(x), safeNum(y)
     if mapID ~= 1420 or not x or not y then return false end
     if x >= 0.82 and x <= 0.89 and y >= 0.28 and y <= 0.35 then
-        lastTirisfalDoor = { x = x, y = y, ts = (type(time) == "function" and time()) or 0 }
+        local now = (type(time) == "function" and time()) or 0
+        if not lastTirisfalDoor then
+            lastTirisfalDoor = { x = x, y = y, ts = now }
+        else
+            lastTirisfalDoor.x, lastTirisfalDoor.y, lastTirisfalDoor.ts = x, y, now
+        end
         return true
     end
     return false
@@ -694,60 +768,6 @@ function FC.CheckFinalBossUnlock(dungeon, stepIndex)
     return false
 end
 
-local wmToggleBtn
-
-local function updateWorldMapOverlayBtn()
-    if not wmToggleBtn then return end
-    local inDungeon = ns.state and ns.state.current ~= nil
-    wmToggleBtn:SetShown(inDungeon and WorldMapFrame and WorldMapFrame:IsShown())
-    if inDungeon then
-        wmToggleBtn:SetText(tr("던전 지도", "Dungeon Map"))
-    end
-end
-
-local function installWorldMapOverlayToggle()
-    if wmToggleBtn or not WorldMapFrame then return end
-    local CreateF = (ns.GamePad and ns.GamePad.MakeFrame) or CreateFrame
-    local b = CreateF("Button", "BayzUIDG_WorldMapOverlayToggle", WorldMapFrame, "BackdropTemplate")
-    b:SetSize(92, 22)
-    local anchor = (WorldMapFrame.GetCanvasContainer and WorldMapFrame:GetCanvasContainer()) or WorldMapFrame.ScrollContainer or WorldMapFrame
-    b:SetPoint("TOPRIGHT", anchor, "TOPRIGHT", -10, -8)
-    b:SetFrameStrata("HIGH")
-    if b.SetBackdrop then
-        b:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
-        b:SetBackdropColor(0.09, 0.13, 0.18, 0.94)
-        b:SetBackdropBorderColor(0.918, 0.514, 0.494, 0.90)
-    end
-    b.label = b:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
-    b.label:SetPoint("CENTER")
-    function b:SetText(txt) self.label:SetText(txt or "") end
-    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    b:SetScript("OnClick", function(_, btn)
-        if btn == "RightButton" then
-            if ns.db then
-                ns.db.fieldMap = not ns.db.fieldMap
-                if ns.RefreshFieldMap then ns.RefreshFieldMap() end
-            end
-        elseif ns.ToggleMap then
-            ns.ToggleMap()
-        end
-    end)
-    b:SetScript("OnEnter", function(self)
-        if not GameTooltip then return end
-        GameTooltip:SetOwner(self, "ANCHOR_BOTTOMLEFT")
-        GameTooltip:SetText("BayzUI - Dungeon Guide", 0.918, 0.514, 0.494)
-        GameTooltip:AddLine(tr("좌클릭: 2D 던전 경로 지도 열기/닫기", "Left-click: Toggle 2D dungeon route map"), 1, 1, 1)
-        GameTooltip:AddLine(tr("우클릭: 소형 플로팅 맵 켜기/끄기", "Right-click: Toggle compact floating map"), 0.78, 0.85, 0.92)
-        GameTooltip:Show()
-    end)
-    b:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
-    b:Hide()
-    wmToggleBtn = b
-    if WorldMapFrame.HookScript then
-        WorldMapFrame:HookScript("OnShow", updateWorldMapOverlayBtn)
-    end
-end
-
 local evFrame = CreateFrame("Frame")
 for _, ev in ipairs({
     "CHAT_MSG_LOOT", "BOSS_KILL", "ENCOUNTER_END", "ZONE_CHANGED_NEW_AREA", "PLAYER_ENTERING_WORLD",
@@ -756,37 +776,49 @@ for _, ev in ipairs({
 end
 
 local doorTicker
-evFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4)
+local function syncDoorTicker()
+    local inInst = type(IsInInstance) == "function" and ns.UnwrapSafeValue(IsInInstance)
+    local curMap = (not inInst) and C_Map and C_Map.GetBestMapForUnit
+        and safeNum(ns.UnwrapSafeValue(C_Map.GetBestMapForUnit, "player")) or nil
+    if curMap == 1420 then
+        if not doorTicker and C_Timer and C_Timer.NewTicker then
+            doorTicker = C_Timer.NewTicker(1.0, function()
+                if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition) then return end
+                local mapID = safeNum(ns.UnwrapSafeValue(C_Map.GetBestMapForUnit, "player"))
+                if mapID ~= 1420 then
+                    if doorTicker and doorTicker.Cancel then doorTicker:Cancel() end
+                    doorTicker = nil
+                    return
+                end
+                local pos = ns.UnwrapSafeValue(C_Map.GetPlayerMapPosition, 1420, "player")
+                if type(pos) == "table" and pos.GetXY then
+                    local ok, x, y = pcall(pos.GetXY, pos)
+                    if ok then FC.SampleOutdoorSMDoor(1420, x, y) end
+                end
+            end)
+        end
+    elseif doorTicker then
+        if doorTicker.Cancel then doorTicker:Cancel() end
+        doorTicker = nil
+    end
+end
+
+evFrame:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4, arg5)
     if event == "CHAT_MSG_LOOT" then
         pcall(FC.RecordRollLine, arg1)
     elseif event == "BOSS_KILL" then
         pcall(FC.OnBossDefeatedForGimmicks, arg1, nil)
     elseif event == "ENCOUNTER_END" then
-        if arg4 == 1 or arg4 == true then
+        if safeNum(arg5) == 1 then
             pcall(FC.OnBossDefeatedForGimmicks, arg1, nil)
         end
     elseif event == "ZONE_CHANGED_NEW_AREA" or event == "PLAYER_ENTERING_WORLD" then
         announcedTablets = {}
-        pcall(installWorldMapOverlayToggle)
-        pcall(updateWorldMapOverlayBtn)
 
         local cur = ns.state and ns.state.current
         if cur and (cur.key == "smgy" or cur.key == "smlib" or cur.key == "smarm" or cur.key == "smcath") then
             pcall(FC.LearnSMDoor, cur.key)
         end
-
-        if not doorTicker and C_Timer and C_Timer.NewTicker then
-            doorTicker = C_Timer.NewTicker(1.0, function()
-                if not (C_Map and C_Map.GetBestMapForUnit and C_Map.GetPlayerMapPosition) then return end
-                local mapID = safeNum(ns.UnwrapSafeValue(C_Map.GetBestMapForUnit, "player"))
-                if mapID == 1420 then
-                    local pos = ns.UnwrapSafeValue(C_Map.GetPlayerMapPosition, 1420, "player")
-                    if type(pos) == "table" and pos.GetXY then
-                        local ok, x, y = pcall(pos.GetXY, pos)
-                        if ok then FC.SampleOutdoorSMDoor(1420, x, y) end
-                    end
-                end
-            end)
-        end
+        pcall(syncDoorTicker)
     end
 end)

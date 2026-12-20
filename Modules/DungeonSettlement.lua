@@ -121,7 +121,9 @@ local function auctionValue(id)
     if not unit or unit <= 0 then return end
     local scope = tip.BayzUIBagsPriceScopes and tip.BayzUIBagsPriceScopes[id]
     if scope then
-        local market = bags and bags.market or ((GetRealmName() or "") .. ":" .. (UnitFactionGroup("player") or "Unknown"))
+        local realm = ns.CoerceSafeString(ns.UnwrapSafeValue(GetRealmName)) or ""
+        local faction = ns.CoerceSafeString(ns.UnwrapSafeValue(UnitFactionGroup, "player")) or "Unknown"
+        local market = ns.CoerceSafeString(bags and bags.market) or (realm .. ":" .. faction)
         local stamp = tip.auctionTimes and (tip.auctionTimes[id] or tip.auctionTimes[tostring(id)])
         if scope.market ~= market and scope.unit == unit and scope.time == stamp then return end
     end
@@ -153,10 +155,10 @@ local function countInventory()
         return true
     end
     local function scan(bag)
-        local slots = ns.CoerceSafeNumber(size(bag))
+        local slots = ns.CoerceSafeNumber(ns.UnwrapSafeValue(size, bag))
         if not slots or slots < 0 or (bag == 0 and slots == 0) then return false end
         for slot = 1, slots do
-            local item, count, _, _, _, _, _, _, _, id = info(bag, slot)
+            local item, count, _, _, _, _, _, _, _, id = ns.UnwrapSafeValue(info, bag, slot)
             if item ~= nil then
                 if type(item) == "table" then id, count = item.itemID, item.stackCount end
                 if not add(id, count) then return false end
@@ -168,10 +170,14 @@ local function countInventory()
     for bag = 0, last do if not scan(bag) then return end end
     local reagent = Enum and Enum.BagIndex and Enum.BagIndex.ReagentBag
     if reagent and reagent > last and not scan(reagent) then return end
-    if GetInventoryItemID then
+    if type(GetInventoryItemID) == "function" then
         for slot = 1, 19 do
-            local id = GetInventoryItemID("player", slot)
-            if id and id ~= 0 and not add(id, 1) then return end
+            local rawID = ns.UnwrapSafeValue(GetInventoryItemID, "player", slot)
+            if rawID ~= nil then
+                local id = ns.CoerceSafeNumber(rawID)
+                if not id then return end
+                if id ~= 0 and not add(id, 1) then return end
+            end
         end
     end
     return counts
@@ -368,8 +374,9 @@ function ns.EarningsLines(entry, lines, expanded)
 end
 
 local function detailOrder(a, b)
-    if a.name ~= b.name then return (a.name or "") < (b.name or "") end
-    return a.item < b.item
+    local na, nb = a.name or "", b.name or ""
+    if na ~= nb then return na < nb end
+    return (a.item or "") < (b.item or "")
 end
 
 local missingIDs = {}

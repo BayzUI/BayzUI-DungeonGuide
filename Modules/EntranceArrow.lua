@@ -8,6 +8,16 @@ local unitState = ns.state
 
 local ARROW = "Interface\\Minimap\\MinimapArrow"
 local windowFrame, targetKey, targetEntrance, elapsedAcc = nil, nil, nil, 0
+local usedSharedArrow = false
+local entCacheMap, entCacheX, entCacheY, entCacheCont, entCacheWPos
+local lastArrowText = nil
+
+local function setArrowText(txt)
+    if txt ~= lastArrowText and windowFrame and windowFrame.text then
+        lastArrowText = txt
+        windowFrame.text:SetText(txt)
+    end
+end
 
 function ns.GetDungeonEntrances(d)
     local saved = ns.db and ns.db.entrances and ns.db.entrances[d.key]
@@ -51,9 +61,20 @@ function EntranceArrowNavigator.resolveWorldPos(map, coordX, coordY)
     return ns.CoerceSafeNumber(cont), windowPos
 end
 
+local function getCachedEntranceWorldPos(e)
+    if not e then return nil, nil end
+    if entCacheMap == e.map and entCacheX == e.x and entCacheY == e.y and entCacheWPos ~= nil then
+        return entCacheCont, entCacheWPos
+    end
+    local cont, wpos = EntranceArrowNavigator.resolveWorldPos(e.map, e.x / 100, e.y / 100)
+    entCacheMap, entCacheX, entCacheY = e.map, e.x, e.y
+    entCacheCont, entCacheWPos = cont, wpos or false
+    return cont, wpos
+end
+
 function EntranceArrowNavigator.resolveTargetOnMap(map, e)
     if e.map == map then return e.x / 100, e.y / 100 end
-    local cont, windowPos = EntranceArrowNavigator.resolveWorldPos(e.map, e.x / 100, e.y / 100)
+    local cont, windowPos = getCachedEntranceWorldPos(e)
     if not windowPos then return end
     local _, mpVal = ns.UnwrapSafeValue(C_Map.GetMapPosFromWorldPos, cont, windowPos, map)
     if not mpVal then return end
@@ -72,22 +93,22 @@ function EntranceArrowNavigator.updateFrameOnTick()
     local _, itype = ns.InstanceInfo()
     if itype and itype ~= "none" then
         windowFrame.arrow:Hide()
-        windowFrame.text:SetText(L.ENTRANCE_INSIDE)
+        setArrowText(L.ENTRANCE_INSIDE)
         return
     end
     local e = targetEntrance or EntranceArrowNavigator.resolveDungeonEntrancePoint(d)
     local map, pxVal, pyVal = EntranceArrowNavigator.resolvePlayerMapPos()
     if not map then
         windowFrame.arrow:Hide()
-        windowFrame.text:SetText(translationHelper(e.zone) .. ("\n%.1f, %.1f"):format(e.x, e.y))
+        setArrowText(translationHelper(e.zone) .. ("\n%.1f, %.1f"):format(e.x, e.y))
         return
     end
     local txVal, tyVal = EntranceArrowNavigator.resolveTargetOnMap(map, e)
     local pcont = EntranceArrowNavigator.resolveWorldPos(map, pxVal, pyVal)
-    local tcont = EntranceArrowNavigator.resolveWorldPos(e.map, e.x / 100, e.y / 100)
+    local tcont = getCachedEntranceWorldPos(e)
     if not txVal or (pcont and tcont and pcont ~= tcont) then
         windowFrame.arrow:Hide()
-        windowFrame.text:SetText(L.ENTRANCE_OTHER:format(translationHelper(e.zone)))
+        setArrowText(L.ENTRANCE_OTHER:format(translationHelper(e.zone)))
         return
     end
     local boxWidth, headerBar = ns.UnwrapSafeValue(C_Map.GetMapWorldSize, map)
@@ -97,7 +118,7 @@ function EntranceArrowNavigator.updateFrameOnTick()
     local dist = math.sqrt(east * east + south * south)
     if dist < 12 then
         windowFrame.arrow:Hide()
-        windowFrame.text:SetText("|cff55ff55" .. L.ENTRANCE_ARRIVE .. "|r")
+        setArrowText("|cff55ff55" .. L.ENTRANCE_ARRIVE .. "|r")
         return
     end
 
@@ -110,7 +131,7 @@ function EntranceArrowNavigator.updateFrameOnTick()
         windowFrame.arrow:Hide()
     end
     local entryIndex = math.floor((angle % (2 * math.pi)) / (2 * math.pi) * 8 + 0.5) % 8
-    windowFrame.text:SetText(L.DIST:format(L["DIR_" .. entryIndex], math.floor(dist + 0.5)))
+    setArrowText(L.DIST:format(L["DIR_" .. entryIndex], math.floor(dist + 0.5)))
 end
 
 function EntranceArrowNavigator.createPrimaryWidget()
@@ -125,13 +146,16 @@ function EntranceArrowNavigator.createPrimaryWidget()
     windowFrame:SetMovable(true)
     windowFrame:EnableMouse(true)
     windowFrame:RegisterForDrag("LeftButton")
-    windowFrame:SetScript("OnDragStart", function(self) if not ns.db.locked then self:StartMoving() end end)
+    windowFrame:SetScript("OnDragStart", function(self) if not (ns.db and ns.db.locked) then self:StartMoving() end end)
     windowFrame:SetScript("OnDragStop", function(self)
         self:StopMovingOrSizing()
         local anchorTarget, _, relativePoint, coordX, coordY = self:GetPoint(1)
-        ns.db.frames.arrow = { anchorTarget, relativePoint, coordX, coordY }
+        if ns.db then
+            ns.db.frames = ns.db.frames or {}
+            ns.db.frames.arrow = { anchorTarget, relativePoint, coordX, coordY }
+        end
     end)
-    local coordPos = ns.db.frames.arrow
+    local coordPos = ns.db and ns.db.frames and ns.db.frames.arrow
     if coordPos then windowFrame:SetPoint(coordPos[1], UIParent, coordPos[2], coordPos[3], coordPos[4]) else windowFrame:SetPoint("TOP", 0, -190) end
     windowFrame.title = windowFrame:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
     windowFrame.title:SetPoint("TOP", 0, -5)
@@ -151,17 +175,18 @@ function EntranceArrowNavigator.createPrimaryWidget()
             edgeSize = 1,
             insets   = { left = 1, right = 1, top = 1, bottom = 1 },
         })
-        stop:SetBackdropColor(0.114, 0.157, 0.192, 0.96)
-        stop:SetBackdropBorderColor(0.204, 0.298, 0.357, 1.00)
+        stop:SetBackdropColor(0.227, 0.110, 0.118, 0.96)
+        stop:SetBackdropBorderColor(0.878, 0.388, 0.361, 1.00)
     end
     local stopLabel = stop:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
     stopLabel:SetPoint("CENTER")
-    stopLabel:SetTextColor(0.929, 0.957, 0.969, 1.00)
+    stopLabel:SetTextColor(1.00, 0.96, 0.95, 1.00)
     stopLabel:SetText("X")
+    stop.label = stopLabel
     stop:SetScript("OnEnter", function(self)
         if self.SetBackdropColor then
-            self:SetBackdropColor(0.18, 0.23, 0.29, 1.00)
-            self:SetBackdropBorderColor(0.918, 0.514, 0.494, 1.00)
+            self:SetBackdropColor(0.36, 0.14, 0.15, 1.00)
+            self:SetBackdropBorderColor(0.95, 0.45, 0.42, 1.00)
         end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(L.TIP_ARROW_STOP, 1, 1, 1)
@@ -171,13 +196,20 @@ function EntranceArrowNavigator.createPrimaryWidget()
     end)
     stop:SetScript("OnLeave", function(self)
         if self.SetBackdropColor then
-            self:SetBackdropColor(0.114, 0.157, 0.192, 0.96)
-            self:SetBackdropBorderColor(0.204, 0.298, 0.357, 1.00)
+            self:SetBackdropColor(0.227, 0.110, 0.118, 0.96)
+            self:SetBackdropBorderColor(0.878, 0.388, 0.361, 1.00)
         end
         GameTooltip:Hide()
     end)
     stop:SetPoint("TOPRIGHT", -2, -2)
     stop:SetScript("OnClick", function() ns.StopEntrance() end)
+    if ns.Skin and ns.Skin.Button then ns.Skin.Button(stop, "red") end
+    windowFrame.stop = stop
+    windowFrame.title:ClearAllPoints()
+    windowFrame.title:SetPoint("TOPLEFT", 6, -5)
+    windowFrame.title:SetPoint("TOPRIGHT", stop, "TOPLEFT", -4, -3)
+    windowFrame.title:SetJustifyH("CENTER")
+    if windowFrame.title.SetWordWrap then windowFrame.title:SetWordWrap(false) end
     windowFrame:SetScript("OnUpdate", function(_, elapsed)
         elapsedAcc = elapsedAcc + elapsed
         if elapsedAcc < 0.1 then return end
@@ -185,6 +217,47 @@ function EntranceArrowNavigator.createPrimaryWidget()
         local isCallOk, errorObj = pcall(EntranceArrowNavigator.updateFrameOnTick)
         if not isCallOk and ns.db.debug then ns.Print(errorObj) end
     end)
+end
+
+local function sharedWaypointArrow()
+    local arrow = _G.BayzUI_WaypointArrow or ns.WaypointArrow
+    if type(arrow) == "table" and type(arrow.Refresh) == "function" then return arrow end
+    return nil
+end
+
+local function tryStartSharedArrow(e, name)
+    local arrow = sharedWaypointArrow()
+    if not arrow then return false end
+    local shared = rawget(_G, "BayzUI_SharedData")
+    if type(shared) == "table" and shared.waypointArrow == false then return false end
+    if not (C_Map and type(C_Map.SetUserWaypoint) == "function"
+        and UiMapPoint and type(UiMapPoint.CreateFromCoordinates) == "function") then
+        return false
+    end
+    local mapID = tonumber(e and e.map)
+    local ex, ey = tonumber(e and e.x), tonumber(e and e.y)
+    if not (mapID and ex and ey) then return false end
+    if type(C_Map.CanSetUserWaypointOnMap) == "function" then
+        local okCan, canSet = pcall(C_Map.CanSetUserWaypointOnMap, mapID)
+        if okCan and canSet == false then return false end
+    end
+    local okPt, pt = pcall(UiMapPoint.CreateFromCoordinates, mapID, ex / 100, ey / 100)
+    if not okPt or not pt then return false end
+    if windowFrame then windowFrame:Hide() end
+    local okSet = pcall(C_Map.SetUserWaypoint, pt)
+    if not okSet then return false end
+    if type(C_Map.HasUserWaypoint) == "function" then
+        local okHas, has = pcall(C_Map.HasUserWaypoint)
+        if okHas and has == false then return false end
+    end
+    if C_SuperTrack and type(C_SuperTrack.SetSuperTrackedUserWaypoint) == "function" then
+        pcall(C_SuperTrack.SetSuperTrackedUserWaypoint, true)
+    end
+    if type(arrow.SetLabel) == "function" then
+        pcall(arrow.SetLabel, name, "BayzUI - Dungeon Guide")
+    end
+    pcall(arrow.Refresh)
+    return true
 end
 
 function ns.StartEntrance(d, entrance)
@@ -195,25 +268,46 @@ function ns.StartEntrance(d, entrance)
         ns.Print(L.ENTRANCE_UNKNOWN)
         return
     end
-    if not windowFrame then EntranceArrowNavigator.createPrimaryWidget() end
 
     targetKey = d
     targetEntrance = d.alternateEntrance and (e == d.entrance or e == d.alternateEntrance) and e or nil
+    entCacheMap, entCacheWPos, lastArrowText = nil, nil, nil
     local name = translationHelper(ns.EntranceName(d, e))
-    windowFrame.title:SetText(name)
-    windowFrame:Show()
+    if tryStartSharedArrow(e, name) then
+        usedSharedArrow = true
+    else
+        usedSharedArrow = false
+        if not windowFrame then EntranceArrowNavigator.createPrimaryWidget() end
+        windowFrame.title:SetText(name)
+        windowFrame:Show()
+    end
     ns.Print(L.ENTRANCE_START:format(name) .. " " .. translationHelper(e.zone) .. (" %.1f, %.1f"):format(e.x, e.y))
     if e.note then ns.Print(translationHelper(e.note)) end
 end
 
 function ns.StopEntrance(quiet)
     targetKey, targetEntrance = nil, nil
+    if usedSharedArrow then
+        usedSharedArrow = false
+        local arrow = sharedWaypointArrow()
+        if arrow and type(arrow.SetLabel) == "function" then pcall(arrow.SetLabel, nil) end
+        if C_Map and type(C_Map.ClearUserWaypoint) == "function" then pcall(C_Map.ClearUserWaypoint) end
+        if arrow then pcall(arrow.Refresh) end
+    end
     if windowFrame then windowFrame:Hide() end
     if not quiet then ns.Print(L.ENTRANCE_STOP) end
 end
 
 function ns.EntranceActive()
-    return targetKey ~= nil
+    if not targetKey then return false end
+    if usedSharedArrow and C_Map and type(C_Map.HasUserWaypoint) == "function" then
+        local okHas, has = pcall(C_Map.HasUserWaypoint)
+        if okHas and has == false then
+            targetKey, targetEntrance, usedSharedArrow = nil, nil, false
+            return false
+        end
+    end
+    return true
 end
 
 function ns.StopEntranceIfInside()

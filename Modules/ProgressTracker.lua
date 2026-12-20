@@ -12,28 +12,36 @@ ns.state = {
     rareSeen = {},
     edit = false,
     inCombat = false,
+    area = nil,
+    areaRaw = nil,
 }
 local unitState = ns.state
-local usePreview
+local lastSeenTicker, knownLearnNpcs
 
 ns.DONATE_URL = "https://buymeacoffee.com/qqhrqqhr2"
 
 local DEFAULTS = {
     alpha = 0.9, combatFade = true, combatAlpha = 0.35,
-    mapSize = 380, scale = 1, showList = true, listTab = "route", showPath = true, hiddenMarks = {},
+    mapSize = 380, scale = 1, showList = true, listTab = "route", showPath = true, routeMode = "all", hiddenMarks = {},
     locked = false, autoOpen = true, hud = true, rareAlert = true, showIcon = true, lang = "auto",
     autoFloor = false,
     worldMapPins = true,
     worldMapLabels = false, worldMapLevels = true, worldMapAutoAlign = true, mapKeyInDungeon = true,
     mapStyle = "blizzard",
+    viewOfficial = false,
     dungeonSettlement = true, settlementAuction = false,
-    showPlayerLoc = true, sharePlayerLoc = true,
-    rpgMode = false, rpgUnlocked = {}, lootWishlist = {}, smDoorHints = {},
+    showPlayerLoc = true, indoorGps = true, sharePlayerLoc = true, playerArrowStyle = "cyan",
+    fieldMap = false, fieldSize = 240, fieldOpacity = 0.65, fieldZoom = 1, fieldStyle = "default", fieldMapKey = "",
+    rpgMode = false, rpgUnlocked = {}, lootWishlist = {}, smDoorHints = {}, floorPrefs = {}, npcDisplayCache = {},
     routes = {}, entrances = {}, frames = {}, names = {}, floorAreas = {},
 }
 
 ns.ALPHA_MIN, ns.ALPHA_MAX = 0.3, 1.0
+ns.COMBAT_ALPHA_MIN, ns.COMBAT_ALPHA_MAX = 0.1, 0.9
 ns.MAP_SIZE_MIN, ns.MAP_SIZE_MAX = 260, 620
+ns.FIELD_SIZE_MIN, ns.FIELD_SIZE_MAX = 140, 460
+ns.FIELD_OPACITY_MIN, ns.FIELD_OPACITY_MAX = 0.2, 1.0
+ns.FIELD_ZOOM_MIN, ns.FIELD_ZOOM_MAX = 1.0, 4.0
 
 function ns.ClampAlpha(v)
     v = tonumber(v)
@@ -41,10 +49,170 @@ function ns.ClampAlpha(v)
     return math.max(ns.ALPHA_MIN, math.min(ns.ALPHA_MAX, v))
 end
 
+function ns.ClampCombatAlpha(v)
+    v = tonumber(v)
+    if not v or v ~= v then v = DEFAULTS.combatAlpha end
+    return math.max(ns.COMBAT_ALPHA_MIN, math.min(ns.COMBAT_ALPHA_MAX, v))
+end
+
+local VALID_ROUTE_MODES = { all = true, boss = true, off = true }
+function ns.NormalizeRouteMode(v)
+    if type(v) == "string" and VALID_ROUTE_MODES[v] then return v end
+    return DEFAULTS.routeMode
+end
+
+function ns.GetRouteMode()
+    if ns.db and ns.db.showPath == false then return "off" end
+    return ns.NormalizeRouteMode(ns.db and ns.db.routeMode)
+end
+
+function ns.SetRouteMode(mode)
+    if not ns.db then return end
+    local m = ns.NormalizeRouteMode(mode)
+    ns.db.routeMode = m
+    ns.db.showPath = (m ~= "off")
+end
+
+function ns.IsPlayerLocEnabled()
+    return not (ns.db and (ns.db.showPlayerLoc == false or ns.db.indoorGps == false))
+end
+
+function ns.SetPlayerLocEnabled(on)
+    if not ns.db then return false end
+    local want = on and true or false
+    ns.db.showPlayerLoc = want
+    ns.db.indoorGps = want
+    if not want then
+        ns.db.followPlayer = false
+    end
+    if not want and ns.PlayerLocation and ns.PlayerLocation.ResetSmoothing then
+        ns.PlayerLocation.ResetSmoothing()
+    end
+    if ns.IndoorGPS then
+        if not want and ns.IndoorGPS.StopWingProbe then
+            ns.IndoorGPS.StopWingProbe()
+        end
+        if want and ns.IndoorGPS.Resume then
+            ns.IndoorGPS.Resume()
+        elseif ns.IndoorGPS.SyncActive then
+            ns.IndoorGPS.SyncActive()
+        end
+    end
+    if want and unitState.detectionPending and ns.UpdateLocation then
+        ns.UpdateLocation()
+    end
+    if ns.RefreshMap then ns.RefreshMap(true) end
+    if ns.RefreshFieldMap then ns.RefreshFieldMap() end
+    if ns.RefreshHUD then ns.RefreshHUD() end
+    return want
+end
+
 function ns.ClampMapSize(v)
     v = tonumber(v)
     if not v or v ~= v then v = DEFAULTS.mapSize end
     return math.floor(math.max(ns.MAP_SIZE_MIN, math.min(ns.MAP_SIZE_MAX, v)) + 0.5)
+end
+
+function ns.ClampFieldSize(v)
+    v = tonumber(v)
+    if not v or v ~= v then v = DEFAULTS.fieldSize end
+    return math.floor(math.max(ns.FIELD_SIZE_MIN, math.min(ns.FIELD_SIZE_MAX, v)) + 0.5)
+end
+
+function ns.ClampFieldOpacity(v)
+    v = tonumber(v)
+    if not v or v ~= v then v = DEFAULTS.fieldOpacity end
+    return math.max(ns.FIELD_OPACITY_MIN, math.min(ns.FIELD_OPACITY_MAX, v))
+end
+
+function ns.ClampFieldZoom(v)
+    v = tonumber(v)
+    if not v or v ~= v then v = DEFAULTS.fieldZoom end
+    return math.max(ns.FIELD_ZOOM_MIN, math.min(ns.FIELD_ZOOM_MAX, v))
+end
+
+local VALID_FIELD_STYLES = { default = true, outline = true, dark = true, blueprint = true }
+function ns.NormalizeFieldStyle(v)
+    if type(v) == "string" and VALID_FIELD_STYLES[v] then return v end
+    return DEFAULTS.fieldStyle
+end
+
+local PLAYER_ARROW_STYLES = {
+    cyan = {
+        outer = { 0.08, 0.98, 0.90, 0.52 },
+        inner = { 0.04, 0.42, 0.45, 0.20 },
+        arrow = { 0.92, 1.00, 1.00, 1.00 },
+        outerDim = { 0.18, 0.80, 0.88, 0.30 },
+        innerDim = { 0.08, 0.35, 0.42, 0.12 },
+        arrowDim = { 0.76, 0.94, 0.98, 0.95 },
+        pulse = { 0.12, 1.00, 0.92 },
+        tex = "Interface\\Minimap\\MinimapArrow",
+    },
+    orange = {
+        outer = { 1.00, 0.56, 0.10, 0.62 },
+        inner = { 0.60, 0.28, 0.04, 0.24 },
+        arrow = { 1.00, 0.66, 0.16, 1.00 },
+        outerDim = { 0.94, 0.52, 0.14, 0.38 },
+        innerDim = { 0.50, 0.24, 0.05, 0.14 },
+        arrowDim = { 1.00, 0.72, 0.34, 0.95 },
+        pulse = { 1.00, 0.62, 0.14 },
+        tex = "Interface\\Minimap\\MinimapArrow",
+    },
+    red = {
+        outer = { 1.00, 0.24, 0.20, 0.62 },
+        inner = { 0.58, 0.10, 0.08, 0.24 },
+        arrow = { 1.00, 0.32, 0.26, 1.00 },
+        outerDim = { 0.92, 0.28, 0.24, 0.38 },
+        innerDim = { 0.48, 0.10, 0.08, 0.14 },
+        arrowDim = { 1.00, 0.48, 0.42, 0.95 },
+        pulse = { 1.00, 0.30, 0.26 },
+        tex = "Interface\\Minimap\\MinimapArrow",
+    },
+    green = {
+        outer = { 0.20, 0.96, 0.42, 0.60 },
+        inner = { 0.06, 0.48, 0.18, 0.24 },
+        arrow = { 0.34, 1.00, 0.52, 1.00 },
+        outerDim = { 0.24, 0.84, 0.42, 0.36 },
+        innerDim = { 0.08, 0.40, 0.16, 0.14 },
+        arrowDim = { 0.52, 0.96, 0.64, 0.95 },
+        pulse = { 0.28, 1.00, 0.48 },
+        tex = "Interface\\Minimap\\MinimapArrow",
+    },
+    gold = {
+        outer = { 1.00, 0.84, 0.18, 0.62 },
+        inner = { 0.58, 0.44, 0.06, 0.24 },
+        arrow = { 1.00, 0.90, 0.32, 1.00 },
+        outerDim = { 0.92, 0.78, 0.22, 0.38 },
+        innerDim = { 0.48, 0.38, 0.08, 0.14 },
+        arrowDim = { 1.00, 0.92, 0.52, 0.95 },
+        pulse = { 1.00, 0.86, 0.24 },
+        tex = "Interface\\Minimap\\MinimapArrow",
+    },
+    blizzard = {
+        outer = { 0.92, 0.96, 1.00, 0.44 },
+        inner = { 0.40, 0.48, 0.56, 0.16 },
+        arrow = { 1.00, 1.00, 1.00, 1.00 },
+        outerDim = { 0.82, 0.86, 0.92, 0.28 },
+        innerDim = { 0.36, 0.42, 0.48, 0.10 },
+        arrowDim = { 0.94, 0.94, 0.94, 0.95 },
+        pulse = { 1.00, 0.98, 0.82 },
+        tex = "Interface\\Minimap\\MinimapArrow",
+    },
+}
+function ns.NormalizePlayerArrowStyle(v)
+    if type(v) == "string" and PLAYER_ARROW_STYLES[v] then return v end
+    return DEFAULTS.playerArrowStyle
+end
+function ns.GetPlayerArrowPalette(v)
+    local key = ns.NormalizePlayerArrowStyle(v or (ns.db and ns.db.playerArrowStyle))
+    return PLAYER_ARROW_STYLES[key] or PLAYER_ARROW_STYLES.cyan, key
+end
+
+function ns.NormalizeFieldMapKey(key)
+    if type(key) ~= "string" then return "" end
+    key = key:gsub("^%s+", ""):gsub("%s+$", ""):upper()
+    if key == "" or key == "NONE" or key == "OFF" or key == "CLEAR" then return "" end
+    return key
 end
 
 function DungeonProgressTracker.commitDefaults(db, defaults)
@@ -81,18 +249,27 @@ function DungeonProgressTracker.commitName(npc, lang, name)
     end
 end
 
+local function ensureKnownLearnNpcs()
+    if knownLearnNpcs then return knownLearnNpcs end
+    knownLearnNpcs = {}
+    for _, dataEntry in ipairs(ns.Dungeons or {}) do
+        for _, stateFlag in ipairs(dataEntry.steps or {}) do
+            if stateFlag.npc and stateFlag.npc[1] and not stateFlag.group and not stateFlag.requireAll then
+                knownLearnNpcs[stateFlag.npc[1]] = true
+            end
+        end
+    end
+    return knownLearnNpcs
+end
+
 function ns.LearnName(unit)
     local npc = ns.UnitNpcID(unit)
+    if not npc or not ensureKnownLearnNpcs()[npc] then return end
     local name = ns.CoerceSafeString(ns.UnwrapSafeValue(UnitName, unit))
     local lang = DungeonProgressTracker.resolveClientLang()
-    if not npc or not name or name == "" or not lang then return end
+    if not name or name == "" or not lang then return end
     local lookupKey = lang .. ":" .. npc
     if ns.db.names[lookupKey] == name then return end
-    local known = false
-    for _, dataEntry in ipairs(ns.Dungeons) do
-        for _, stateFlag in ipairs(dataEntry.steps) do if stateFlag.npc and stateFlag.npc[1] == npc and not stateFlag.group and not stateFlag.requireAll then known = true end end
-    end
-    if not known then return end
     ns.db.names[lookupKey] = name
     DungeonProgressTracker.commitName(npc, lang, name)
 end
@@ -108,13 +285,8 @@ end
 
 function ns.InitDB()
     if type(BayzUI_DungeonGuideDB) ~= "table" then
-        if type(BayzUI_DungeonGuideDB) == "table" then
-            BayzUI_DungeonGuideDB = BayzUI_DungeonGuideDB
-        else
-            BayzUI_DungeonGuideDB = {}
-        end
+        BayzUI_DungeonGuideDB = {}
     end
-    BayzUI_DungeonGuideDB = BayzUI_DungeonGuideDB
     DungeonProgressTracker.commitDefaults(BayzUI_DungeonGuideDB, DEFAULTS)
 
     if not BayzUI_DungeonGuideDB.worldMapLabelsOffV1 then
@@ -122,16 +294,26 @@ function ns.InitDB()
         BayzUI_DungeonGuideDB.worldMapLabelsOffV1 = true
     end
     BayzUI_DungeonGuideDB.alpha = ns.ClampAlpha(BayzUI_DungeonGuideDB.alpha)
+    BayzUI_DungeonGuideDB.combatAlpha = ns.ClampCombatAlpha(BayzUI_DungeonGuideDB.combatAlpha)
     BayzUI_DungeonGuideDB.mapSize = ns.ClampMapSize(BayzUI_DungeonGuideDB.mapSize)
+    BayzUI_DungeonGuideDB.routeMode = ns.NormalizeRouteMode(BayzUI_DungeonGuideDB.routeMode)
+    if BayzUI_DungeonGuideDB.showPath == false then
+        BayzUI_DungeonGuideDB.routeMode = "off"
+    elseif BayzUI_DungeonGuideDB.routeMode == "off" then
+        BayzUI_DungeonGuideDB.showPath = false
+    end
+    BayzUI_DungeonGuideDB.fieldSize = ns.ClampFieldSize(BayzUI_DungeonGuideDB.fieldSize)
+    BayzUI_DungeonGuideDB.fieldOpacity = ns.ClampFieldOpacity(BayzUI_DungeonGuideDB.fieldOpacity)
+    BayzUI_DungeonGuideDB.fieldZoom = ns.ClampFieldZoom(BayzUI_DungeonGuideDB.fieldZoom)
+    BayzUI_DungeonGuideDB.fieldStyle = ns.NormalizeFieldStyle(BayzUI_DungeonGuideDB.fieldStyle)
+    BayzUI_DungeonGuideDB.fieldMapKey = ns.NormalizeFieldMapKey(BayzUI_DungeonGuideDB.fieldMapKey)
+    BayzUI_DungeonGuideDB.playerArrowStyle = ns.NormalizePlayerArrowStyle(BayzUI_DungeonGuideDB.playerArrowStyle)
+    if type(BayzUI_DungeonGuideDB.floorPrefs) ~= "table" then BayzUI_DungeonGuideDB.floorPrefs = {} end
+    if type(BayzUI_DungeonGuideDB.npcDisplayCache) ~= "table" then BayzUI_DungeonGuideDB.npcDisplayCache = {} end
 
     if type(BayzUI_DungeonGuideCharDB) ~= "table" then
-        if type(BayzUI_DungeonGuideCharDB) == "table" then
-            BayzUI_DungeonGuideCharDB = BayzUI_DungeonGuideCharDB
-        else
-            BayzUI_DungeonGuideCharDB = {}
-        end
+        BayzUI_DungeonGuideCharDB = {}
     end
-    BayzUI_DungeonGuideCharDB = BayzUI_DungeonGuideCharDB
     BayzUI_DungeonGuideCharDB.progress = BayzUI_DungeonGuideCharDB.progress or { done = {}, lastSeen = 0 }
     ns.db = BayzUI_DungeonGuideDB
     ns.db.playerEstimate = nil
@@ -140,7 +322,6 @@ function ns.InitDB()
     ns.char = BayzUI_DungeonGuideCharDB
     ns.SetLanguage(ns.db.lang)
     DungeonProgressTracker.commitLearnedNames()
-    for _, recordItem in ipairs(ns.db.mapscan or {}) do usePreview(recordItem) end
 end
 
 function DungeonProgressTracker.getActiveRouteEdits(dataEntry, step, create)
@@ -170,9 +351,20 @@ end
 
 function ns.IsRouteStepVisibleOnFloor(step)
     if not step.faction then return true end
-    local windowFrame = ns.CoerceSafeString(ns.UnwrapSafeValue(UnitFactionGroup, "player"))
-    return not windowFrame or windowFrame == step.faction
+    local fn = UnitFactionGroup
+    local fac = ns._playerFaction
+    if fac == nil or ns._playerFactionFn ~= fn then
+        ns._playerFactionFn = fn
+        fac = ns.CoerceSafeString(ns.UnwrapSafeValue(fn, "player"))
+        if fac and fac ~= "" then
+            ns._playerFaction = fac
+        else
+            ns._playerFaction = nil
+        end
+    end
+    return not fac or fac == step.faction
 end
+ns._defaultIsRouteStepVisibleOnFloor = ns.IsRouteStepVisibleOnFloor
 
 function ns.ResolveRouteStepFloorSegment(dataEntry, i)
     local step = dataEntry.steps[i]
@@ -216,13 +408,28 @@ function ns.IsRouteStepCompleted(dataEntry, i)
     local anchorTarget = ns.char.progress
     return anchorTarget.key == dataEntry.key and anchorTarget.done[dataEntry.steps[i].id] == true
 end
+ns._defaultIsRouteStepCompleted = ns.IsRouteStepCompleted
 
 function ns.ComputeDungeonProgressCounts(dataEntry)
+    local steps = dataEntry.steps
+    local anchorTarget = ns.char.progress
+    local sameKey = anchorTarget.key == dataEntry.key
+    local doneTbl = sameKey and anchorTarget.done or nil
+    local visFn = ns.IsRouteStepVisibleOnFloor
+    local fastVis = (visFn ~= nil and visFn == ns._defaultIsRouteStepVisibleOnFloor)
+    local doneFn = ns.IsRouteStepCompleted
+    local fastDone = (doneFn ~= nil and doneFn == ns._defaultIsRouteStepCompleted)
     local grandTotal, done = 0, 0
-    for i, step in ipairs(dataEntry.steps) do
-        if ns.IsBossEncounterStep(step) then
-            grandTotal = grandTotal + 1
-            if ns.IsRouteStepCompleted(dataEntry, i) then done = done + 1 end
+    for i = 1, #steps do
+        local step = steps[i]
+        if step.kind == "boss" and not step.optional then
+            local vis = (fastVis and not step.faction) or visFn(step)
+            if vis then
+                grandTotal = grandTotal + 1
+                if (fastDone and (doneTbl ~= nil and doneTbl[step.id] == true)) or (not fastDone and doneFn(dataEntry, i)) then
+                    done = done + 1
+                end
+            end
         end
     end
     return done, grandTotal
@@ -288,12 +495,37 @@ function ns.ResolveRouteStepDisplayTitle(dataEntry, i)
     return ns.FormatRouteStepBadgeTag(dataEntry, i) .. " " .. name
 end
 
+local math_sqrt, math_abs, next = math.sqrt, math.abs, next
+local NEXT_POW2 = {}
+for _nb = 0, 25 do NEXT_POW2[_nb + 1] = 2 ^ _nb end
+local nextStepCache = {}
+
 function DungeonProgressTracker.resolveLastDoneMain(dataEntry)
-    local last = 0
-    for i, step in ipairs(dataEntry.steps) do
-        if ns.IsPrimaryRouteStep(step) and ns.IsRouteStepCompleted(dataEntry, i) then last = i end
+    local steps = dataEntry.steps
+    local anchorTarget = ns.char.progress
+    local sameKey = anchorTarget.key == dataEntry.key
+    local doneTbl = sameKey and anchorTarget.done or nil
+    local doneFn = ns.IsRouteStepCompleted
+    local fastDone = (doneFn ~= nil and doneFn == ns._defaultIsRouteStepCompleted)
+    if fastDone and (not sameKey or not doneTbl) then return 0 end
+    local visFn = ns.IsRouteStepVisibleOnFloor
+    local fastVis = (visFn ~= nil and visFn == ns._defaultIsRouteStepVisibleOnFloor)
+    for i = #steps, 1, -1 do
+        local step = steps[i]
+        if not step.optional and step.kind ~= "fork" then
+            local vis = (fastVis and not step.faction) or visFn(step)
+            if vis then
+                local isDone
+                if fastDone then
+                    isDone = doneTbl[step.id] == true
+                else
+                    isDone = doneFn(dataEntry, i)
+                end
+                if isDone then return i end
+            end
+        end
     end
-    return last
+    return 0
 end
 
 function ns.IsRouteStepSkipped(dataEntry, i)
@@ -303,7 +535,8 @@ end
 
 function DungeonProgressTracker.resolveSpotOf(dataEntry, i)
     local step = dataEntry.steps[i]
-    local greenVal = dataEntry.bliz and dataEntry.bliz.steps and dataEntry.bliz.steps[step.id]
+    local bliz = dataEntry.bliz
+    local greenVal = bliz and bliz.steps and bliz.steps[step.id]
     if greenVal then return greenVal.page, greenVal.pos end
     if step.pos then return step.page, step.pos end
 end
@@ -311,11 +544,30 @@ end
 function DungeonProgressTracker.resolveHereIndex(dataEntry)
     local anchorTarget = ns.char.progress
     if anchorTarget.key == dataEntry.key and anchorTarget.history then
-        for entryKey = #anchorTarget.history, 1, -1 do
-            local entityID = anchorTarget.history[entryKey]
-            if anchorTarget.done[entityID] then
-                for i, stateFlag in ipairs(dataEntry.steps) do
-                    if stateFlag.id == entityID and DungeonProgressTracker.resolveSpotOf(dataEntry, i) then return i end
+        local hist = anchorTarget.history
+        local histLen = #hist
+        if histLen > 0 then
+            local doneTbl = anchorTarget.done
+            local steps = dataEntry.steps
+            local byId = dataEntry.stepIndexById
+            if not byId then
+                byId = {}
+                for i = 1, #steps do byId[steps[i].id] = i end
+                dataEntry.stepIndexById = byId
+            end
+            local blizSteps = dataEntry.bliz and dataEntry.bliz.steps
+            for entryKey = histLen, 1, -1 do
+                local entityID = hist[entryKey]
+                if doneTbl[entityID] then
+                    local idx = byId[entityID]
+                    if idx then
+                        local st = steps[idx]
+                        local bs = blizSteps and blizSteps[entityID]
+                        local pg
+                        if bs then pg = bs.page
+                        elseif st.pos then pg = st.page end
+                        if pg then return idx end
+                    end
                 end
             end
         end
@@ -329,32 +581,172 @@ local OTHER_AREA = 1e6
 
 function ns.ResolveNextIncompleteStep(dataEntry)
     if not dataEntry then return end
-    local done, grandTotal = ns.ComputeDungeonProgressCounts(dataEntry)
-    if grandTotal > 0 and done >= grandTotal then return end
-    local here = DungeonProgressTracker.resolveHereIndex(dataEntry)
-    local hpVal, hpos
-    if here then hpVal, hpos = DungeonProgressTracker.resolveSpotOf(dataEntry, here) end
-    if not hpos then
-        for i, step in ipairs(dataEntry.steps) do
-            if ns.IsPrimaryRouteStep(step) and not ns.IsRouteStepCompleted(dataEntry, i) then return i end
+    local steps = dataEntry.steps
+    local nSteps = #steps
+    if nSteps == 0 then return end
+    local anchorTarget = ns.char.progress
+    local sameKey = anchorTarget.key == dataEntry.key
+    local doneTbl = sameKey and anchorTarget.done or nil
+    local visFn = ns.IsRouteStepVisibleOnFloor
+    local fastVis = (visFn ~= nil and visFn == ns._defaultIsRouteStepVisibleOnFloor)
+    local doneFn = ns.IsRouteStepCompleted
+    local fastDone = (doneFn ~= nil and doneFn == ns._defaultIsRouteStepCompleted)
+
+    if fastDone and (not sameKey or not doneTbl or next(doneTbl) == nil) then
+        for i = 1, nSteps do
+            local step = steps[i]
+            if not step.optional and step.kind ~= "fork" then
+                if (fastVis and not step.faction) or visFn(step) then
+                    return i
+                end
+            end
         end
         return
     end
-    local furthest = DungeonProgressTracker.resolveLastDoneMain(dataEntry)
-    local best, bestScore
-    for i, step in ipairs(dataEntry.steps) do
-        if ns.IsPrimaryRouteStep(step) and not ns.IsRouteStepCompleted(dataEntry, i) then
-            local pgVal, coordPos = DungeonProgressTracker.resolveSpotOf(dataEntry, i)
-            local score
-            if coordPos and pgVal == hpVal then
-                local dxVal, dyVal = coordPos[1] - hpos[1], coordPos[2] - hpos[2]
-                score = math.sqrt(dxVal * dxVal + dyVal * dyVal)
-            else
-                score = OTHER_AREA + math.abs(i - here)
+
+    local blizSteps = dataEntry.bliz and dataEntry.bliz.steps
+    local histHere, histPg, histPos
+    local hist = sameKey and anchorTarget.history
+    if hist and doneTbl then
+        local histLen = #hist
+        if histLen > 0 then
+            local byId = dataEntry.stepIndexById
+            if not byId then
+                byId = {}
+                for i = 1, nSteps do byId[steps[i].id] = i end
+                dataEntry.stepIndexById = byId
             end
-            if i < furthest then score = score * SKIPPED_WEIGHT end
-            if not bestScore or score < bestScore then best, bestScore = i, score end
+            for hi = histLen, 1, -1 do
+                local entityID = hist[hi]
+                if doneTbl[entityID] then
+                    local idx = byId[entityID]
+                    if idx then
+                        local st = steps[idx]
+                        local bs = blizSteps and blizSteps[entityID]
+                        local pg, pos
+                        if bs then pg, pos = bs.page, bs.pos
+                        elseif st.pos then pg, pos = st.page, st.pos end
+                        if pg then
+                            histHere, histPg, histPos = idx, pg, pos
+                            break
+                        end
+                    end
+                end
+            end
         end
+    end
+
+    -- Exact zero-allocation bitmask memoization for <=52 steps (catches direct done/history mutations)
+    local canCache = fastVis and fastDone and nSteps <= 52 and doneTbl ~= nil
+    local doneLo, doneHi = 0, 0
+    if canCache then
+        local lim1 = nSteps < 26 and nSteps or 26
+        for i = 1, lim1 do
+            if doneTbl[steps[i].id] == true then doneLo = doneLo + NEXT_POW2[i] end
+        end
+        if nSteps > 26 then
+            for i = 27, nSteps do
+                if doneTbl[steps[i].id] == true then doneHi = doneHi + NEXT_POW2[i - 26] end
+            end
+        end
+        if nextStepCache.d == dataEntry and nextStepCache.nSteps == nSteps
+            and nextStepCache.lo == doneLo and nextStepCache.hi == doneHi
+            and nextStepCache.histHere == histHere and nextStepCache.histPg == histPg and nextStepCache.histPos == histPos
+            and nextStepCache.blizSteps == blizSteps
+            and (not nextStepCache.hasFaction or (ns._playerFaction ~= nil and nextStepCache.fac == ns._playerFaction and nextStepCache.facFn == UnitFactionGroup)) then
+            return nextStepCache.result
+        end
+    end
+
+    local grandTotal, doneCount, furthest, firstIncomplete = 0, 0, 0, nil
+    local hasFaction = false
+    for i = 1, nSteps do
+        local step = steps[i]
+        if not step.optional then
+            if step.faction then hasFaction = true end
+            local vis = (fastVis and not step.faction) or visFn(step)
+            if vis then
+                local isDone
+                if fastDone then
+                    isDone = doneTbl ~= nil and doneTbl[step.id] == true
+                else
+                    isDone = doneFn(dataEntry, i)
+                end
+                if step.kind == "boss" then
+                    grandTotal = grandTotal + 1
+                    if isDone then doneCount = doneCount + 1 end
+                end
+                if step.kind ~= "fork" then
+                    if isDone then
+                        furthest = i
+                    elseif not firstIncomplete then
+                        firstIncomplete = i
+                    end
+                end
+            end
+        end
+    end
+
+    local best
+    if not (grandTotal > 0 and doneCount >= grandTotal) and firstIncomplete then
+        local here, hpVal, hpos = histHere, histPg, histPos
+        if not here and furthest > 0 then
+            here = furthest
+            local st = steps[here]
+            local bs = blizSteps and blizSteps[st.id]
+            if bs then hpVal, hpos = bs.page, bs.pos
+            elseif st.pos then hpVal, hpos = st.page, st.pos end
+        end
+        if not hpos then
+            best = firstIncomplete
+        else
+            local hx, hy = hpos[1], hpos[2]
+            local bestScore
+            for i = firstIncomplete, nSteps do
+                local step = steps[i]
+                if not step.optional and step.kind ~= "fork" then
+                    local vis = (fastVis and not step.faction) or visFn(step)
+                    if vis then
+                        local isDone
+                        if fastDone then
+                            isDone = doneTbl ~= nil and doneTbl[step.id] == true
+                        else
+                            isDone = doneFn(dataEntry, i)
+                        end
+                        if not isDone then
+                            local bs = blizSteps and blizSteps[step.id]
+                            local pgVal, coordPos
+                            if bs then pgVal, coordPos = bs.page, bs.pos
+                            elseif step.pos then pgVal, coordPos = step.page, step.pos end
+                            local score
+                            if coordPos and pgVal == hpVal then
+                                local dxVal, dyVal = coordPos[1] - hx, coordPos[2] - hy
+                                score = math_sqrt(dxVal * dxVal + dyVal * dyVal)
+                            else
+                                score = OTHER_AREA + math_abs(i - here)
+                            end
+                            if i < furthest then score = score * SKIPPED_WEIGHT end
+                            if not bestScore or score < bestScore then best, bestScore = i, score end
+                        end
+                    end
+                end
+            end
+        end
+    end
+
+    if canCache and (not hasFaction or ns._playerFaction ~= nil) then
+        nextStepCache.d = dataEntry
+        nextStepCache.nSteps = nSteps
+        nextStepCache.lo = doneLo
+        nextStepCache.hi = doneHi
+        nextStepCache.histHere = histHere
+        nextStepCache.histPg = histPg
+        nextStepCache.histPos = histPos
+        nextStepCache.blizSteps = blizSteps
+        nextStepCache.hasFaction = hasFaction
+        nextStepCache.fac = ns._playerFaction
+        nextStepCache.facFn = UnitFactionGroup
+        nextStepCache.result = best
     end
     return best
 end
@@ -377,6 +769,7 @@ function ns.SetRouteStepCompleted(dataEntry, i, value, auto)
     local anchorTarget = DungeonProgressTracker.resolveProgress(dataEntry)
     local step = dataEntry.steps[i]
     if (anchorTarget.done[step.id] == true) == (value and true or false) then return end
+    local prevDone, requiredTotal = ns.ComputeDungeonProgressCounts(dataEntry)
     if anchorTarget.members then anchorTarget.members[step.id] = nil end
     anchorTarget.done[step.id] = value and true or nil
     anchorTarget.lastSeen = time()
@@ -404,9 +797,12 @@ function ns.SetRouteStepCompleted(dataEntry, i, value, auto)
         if picked and anchorTarget.done[picked.id] then unitState.selected = nil end
         if auto then
             if dataEntry == unitState.current and ns.LearnFloor then ns.LearnFloor(dataEntry, i) end
-            local done, grandTotal = ns.ComputeDungeonProgressCounts(dataEntry)
-            ns.Print(L.KILLED:format(translationHelper(step.name), done, grandTotal))
-            if done >= grandTotal then ns.Print("|cff55ff55" .. L.DONE_ALL .. "|r") end
+            local newDone, grandTotal = ns.ComputeDungeonProgressCounts(dataEntry)
+            requiredTotal = grandTotal or requiredTotal
+            ns.Print(L.KILLED:format(translationHelper(step.name), newDone, requiredTotal))
+            if requiredTotal > 0 and prevDone < requiredTotal and newDone >= requiredTotal then
+                ns.Print("|cff55ff55" .. L.DONE_ALL .. "|r")
+            end
             if ns.ForeverCompanion and ns.ForeverCompanion.CheckFinalBossUnlock then
                 pcall(ns.ForeverCompanion.CheckFinalBossUnlock, dataEntry, i)
             end
@@ -469,10 +865,6 @@ function DungeonProgressTracker.nameMatches(dataEntry, name)
         if name:find(frag, 1, true) then return true end
     end
     return false
-end
-
-usePreview = function(recordItem)
-
 end
 
 function ns.MapScan()
@@ -551,6 +943,7 @@ function ns.SelectDungeon(dataEntry)
     local list, _, scope = ns.DungeonCandidates()
     unitState.page, unitState.pageManual = nil, false
     if #list > 1 and DungeonProgressTracker.listHas(list, dataEntry) then
+        if ns.IndoorGPS and ns.IndoorGPS.StopWingProbe then ns.IndoorGPS.StopWingProbe() end
         unitState.detectInstanceScope = scope
         unitState.wingOverride = dataEntry
         ns.UpdateLocation()
@@ -563,108 +956,33 @@ function ns.SelectDungeon(dataEntry)
     end
 end
 
-local Location = {}
+local Location = ns.PlayerLocation or {}
 ns.PlayerLocation = Location
 do
-    local plates = {}
-    local target, loot, expires, queued, watching
-    local function alive()
-        return not ns.IsTruthySafeValue(ns.UnwrapSafeValue(UnitIsDeadOrGhost, "player"))
-    end
-    function Location.enabled(d)
-        return d and d == unitState.current and not unitState.detectionPending
-            and ns.db and alive()
-    end
-    function Location.reset()
-        for token in pairs(plates) do plates[token] = nil end
-        target, loot, expires, Location.near, Location.plate = nil, nil, nil, nil, nil
-    end
-    local function redraw()
-        queued = nil
-        if ns.db and ns.db.showPath ~= false and ns.RefreshMap then ns.RefreshMap(true) end
-    end
-    local function changed()
-        if queued or ns.db.showPath == false then return end
-        queued = true
-        if C_Timer and C_Timer.After then C_Timer.After(0.08, redraw) else redraw() end
-    end
-    function Location.boss(npc)
-        local d = unitState.current
-        if not (d and npc and ns.db) then return end
-        local i, step = ns.StepByNpc(d, npc)
-        if not step or step.kind ~= "boss" then return end
-        local point = d.bliz and d.bliz.steps and d.bliz.steps[step.id]
-        if point and point.pos and not point.alt then return i end
-    end
-    local update
-    local function recheck()
-        watching = nil
-        update()
-    end
-    update = function()
-        local d = unitState.current
-        if not (d and ns.db) then return end
-        local plate, conflict
-        for token, i in pairs(plates) do
-            if Location.boss(ns.UnitNpcID(token)) ~= i then
-                plates[token] = nil
-            elseif plate and plate ~= i then
-                conflict = true
-            else
-                plate = i
-            end
-        end
-        if conflict then plate = nil end
-        if loot and GetTime() >= expires then loot, expires = nil, nil end
-        local near = loot
-        if target and not unitState.inCombat and target == Location.boss(ns.UnitNpcID("target"))
-            and ns.IsTruthySafeValue(ns.UnwrapSafeValue(CheckInteractDistance, "target", 3)) then
-            near = target
-        end
-        if near ~= Location.near or plate ~= Location.plate then
-            Location.near, Location.plate = near, plate
-            changed()
-        end
+    local function noopLoc() end
+    Location.enabled = Location.enabled or function() return false end
+    Location.reset = Location.reset or noopLoc
+    Location.boss = Location.boss or noopLoc
+    Location.nameplate = Location.nameplate or noopLoc
+    Location.targetChanged = Location.targetChanged or noopLoc
+    Location.looted = Location.looted or noopLoc
+    Location.moving = Location.moving or noopLoc
+    Location.stopped = Location.stopped or noopLoc
+    Location.lifeChanged = Location.lifeChanged or noopLoc
+end
 
-        if not watching and (near or next(plates)) and C_Timer and C_Timer.After then
-            watching = true
-            C_Timer.After(0.75, recheck)
+local function syncLastSeenTicker(active)
+    if active then
+        if not lastSeenTicker and C_Timer and C_Timer.NewTicker then
+            lastSeenTicker = C_Timer.NewTicker(30, function()
+                if unitState.current and ns.char and ns.char.progress then
+                    ns.char.progress.lastSeen = time()
+                end
+            end)
         end
-    end
-    function Location.nameplate(unit, removed)
-        if not unitState.current or type(unit) ~= "string" then return end
-        local i
-        if not removed then i = Location.boss(ns.UnitNpcID(unit)) end
-        if plates[unit] ~= i then
-            plates[unit] = i
-            update()
-        end
-    end
-    function Location.targetChanged()
-        if not unitState.current then return end
-        local old = target
-        target = Location.boss(ns.UnitNpcID("target"))
-        if target or old then update() end
-    end
-    function Location.looted(i)
-        if not i or not Location.enabled(unitState.current) or not (C_Timer and C_Timer.After) then return end
-        if (ns.CoerceSafeNumber(ns.UnwrapSafeValue(GetUnitSpeed, "player")) or 0) > 0 then return end
-        loot, expires = i, GetTime() + 8
-        update()
-    end
-    function Location.moving()
-        if loot then
-            loot, expires = nil, nil
-            update()
-        end
-    end
-    function Location.stopped()
-        if target then update() end
-    end
-    function Location.lifeChanged()
-        if not unitState.current then return end
-        Location.reset()
-        changed()
+    elseif lastSeenTicker then
+        if lastSeenTicker.Cancel then pcall(lastSeenTicker.Cancel, lastSeenTicker) end
+        lastSeenTicker = nil
     end
 end
 
@@ -677,7 +995,7 @@ function DungeonProgressTracker.enterDungeon(dataEntry)
         finished = grandTotal > 0 and done >= grandTotal
     end
     if anchorTarget.key ~= dataEntry.key or stale or finished then
-        anchorTarget.key = dataEntry.key; anchorTarget.members = nil; anchorTarget.done = {}; anchorTarget.history = {}; anchorTarget.zone = nil
+        anchorTarget.key = dataEntry.key; anchorTarget.members = nil; anchorTarget.done = {}; anchorTarget.history = {}; anchorTarget.zone = nil; anchorTarget.lastLoc = nil
         unitState.rareSeen = {}
         ns.Print(L.NEW_RUN:format(translationHelper(dataEntry.name)))
     end
@@ -688,17 +1006,24 @@ function DungeonProgressTracker.enterDungeon(dataEntry)
     unitState.targetStep = nil
     unitState.page, unitState.pageManual = nil, false
     unitState.area = nil
+    unitState.areaRaw = nil
     unitState.areaChanged = true
+    DungeonProgressTracker.seedDamageMeterSessions()
     if Location.enter then Location.enter(dataEntry) else Location.reset() end
+    syncLastSeenTicker(true)
     if ns.StopEntranceIfInside then ns.StopEntranceIfInside() end
     if ns.db.autoOpen and ns.ShowMap then ns.ShowMap(dataEntry, true) end
 end
 
 function DungeonProgressTracker.leaveDungeon()
+    syncLastSeenTicker(false)
     ns.char.progress.lastSeen = time()
+    if ns.IndoorGPS and ns.IndoorGPS.StopWingProbe then ns.IndoorGPS.StopWingProbe() end
     if Location.leave then Location.leave() else Location.reset() end
     unitState.current = nil
     unitState.targetStep = nil
+    unitState.area = nil
+    unitState.areaRaw = nil
     if ns.HideMapIfAuto then ns.HideMapIfAuto() end
 end
 
@@ -721,16 +1046,28 @@ end
 ns.IsMainDungeonZone = DungeonProgressTracker.hasMainDungeonZone
 
 function DungeonProgressTracker.refreshArea()
-    local z = ns.Normalize(ns.CoerceSafeString(ns.UnwrapSafeValue(GetSubZoneText)))
-    if not z or z == "" then z = ns.Normalize(ns.CoerceSafeString(ns.UnwrapSafeValue(GetMinimapZoneText))) end
-    if DungeonProgressTracker.hasMainDungeonZone(unitState.current, z) then z = nil end
-    if z ~= unitState.area then
+    local rawSub = ns.CoerceSafeString(ns.UnwrapSafeValue(GetSubZoneText))
+    local z = ns.Normalize(rawSub)
+    if not z or z == "" then
+        rawSub = ns.CoerceSafeString(ns.UnwrapSafeValue(GetMinimapZoneText))
+        z = ns.Normalize(rawSub)
+    end
+    if DungeonProgressTracker.hasMainDungeonZone(unitState.current, z) then
+        z = nil
+        rawSub = nil
+    end
+    local cleanRaw = (type(rawSub) == "string" and rawSub ~= "") and rawSub or nil
+    if z ~= unitState.area or cleanRaw ~= unitState.areaRaw then
+        local areaChanged = (z ~= unitState.area)
         unitState.area = z
-        if z then unitState.areaChanged = true end
-        if Location.onSubZoneChanged then
-            Location.onSubZoneChanged(unitState.current, z)
-        else
-            Location.reset()
+        unitState.areaRaw = cleanRaw
+        if areaChanged then
+            if z then unitState.areaChanged = true end
+            if Location.onSubZoneChanged then
+                Location.onSubZoneChanged(unitState.current, z)
+            else
+                Location.reset()
+            end
         end
     end
 end
@@ -741,6 +1078,7 @@ function ns.UpdateLocation()
     if dataEntry ~= unitState.current then
         if unitState.current and not dataEntry then DungeonProgressTracker.leaveDungeon()
         elseif dataEntry then DungeonProgressTracker.enterDungeon(dataEntry) end
+        if ns.UpdateFieldMapKey then pcall(ns.UpdateFieldMapKey) end
     end
     if unitState.detectionPending then
         unitState.warnedUnknown = nil
@@ -748,7 +1086,37 @@ function ns.UpdateLocation()
             ns.Print(L.WING_PENDING)
             if ns.db.autoOpen and ns.ShowWingPicker then ns.ShowWingPicker(unitState.detectionPending) end
         end
+        if ns.IsPlayerLocEnabled() and ns.IndoorGPS and ns.IndoorGPS.StartWingProbe then
+            local pendingScope = unitState.detectInstanceScope
+            local candidates = unitState.detectionPending
+            ns.IndoorGPS.StartWingProbe(candidates, function(matchedKey)
+                if not unitState.detectionPending or unitState.detectInstanceScope ~= pendingScope then
+                    return
+                end
+                local matchedEntry
+                for _, cand in ipairs(unitState.detectionPending) do
+                    if cand and cand.key == matchedKey then
+                        matchedEntry = cand
+                        break
+                    end
+                end
+                if not matchedEntry and ns.DungeonByKey then
+                    matchedEntry = ns.DungeonByKey[matchedKey]
+                end
+                if not matchedEntry then return end
+                unitState.detectedWing = matchedEntry
+                unitState.detectionPending = nil
+                if ns.HideWingPicker then ns.HideWingPicker() end
+                ns.UpdateLocation()
+                local label = translationHelper(matchedEntry.name)
+                if not label or label == "" then label = matchedKey end
+                ns.Print((L.WING_AUTO_DETECTED or "Detected wing automatically: %s"):format(label))
+            end)
+        elseif ns.IndoorGPS and ns.IndoorGPS.StopWingProbe then
+            ns.IndoorGPS.StopWingProbe()
+        end
     elseif not dataEntry then
+        if ns.IndoorGPS and ns.IndoorGPS.StopWingProbe then ns.IndoorGPS.StopWingProbe() end
         if ns.HideWingPicker then ns.HideWingPicker() end
         local _, itype = ns.InstanceInfo()
         if itype == "party" and not unitState.warnedUnknown then
@@ -756,6 +1124,7 @@ function ns.UpdateLocation()
             ns.Print(L.NOT_SUPPORTED)
         end
     else
+        if ns.IndoorGPS and ns.IndoorGPS.StopWingProbe then ns.IndoorGPS.StopWingProbe() end
         if ns.HideWingPicker then ns.HideWingPicker() end
         unitState.warnedUnknown = nil
         DungeonProgressTracker.refreshArea()
@@ -803,8 +1172,18 @@ function DungeonProgressTracker.onSystemMessage(msg)
     if not list or #list == 0 then return end
     local anchorTarget = ns.char.progress
     for _, dataEntry in ipairs(list) do
-        if anchorTarget.key == dataEntry.key then anchorTarget.members = nil; anchorTarget.done = {}; anchorTarget.history = {}; anchorTarget.zone = nil; anchorTarget.lastSeen = 0 end
+        if anchorTarget.key == dataEntry.key then
+            anchorTarget.members = nil
+            anchorTarget.done = {}
+            anchorTarget.history = {}
+            anchorTarget.zone = nil
+            anchorTarget.lastLoc = nil
+            anchorTarget.lastSeen = 0
+            unitState.rareSeen = {}
+            if Location.reset then Location.reset(unitState.current) end
+        end
     end
+    DungeonProgressTracker.seedDamageMeterSessions()
     ns.Print(L.RESET_SEEN:format(translationHelper(list[1].name)))
     ns.RefreshAll()
 end
@@ -895,7 +1274,10 @@ function DungeonProgressTracker.noteInstance(unit)
         anchorTarget.members = nil
         anchorTarget.done = {}
         anchorTarget.history = {}
+        anchorTarget.lastLoc = nil
         unitState.rareSeen = {}
+        if Location.reset then Location.reset(unitState.current) end
+        DungeonProgressTracker.seedDamageMeterSessions()
         if any then ns.Print(L.NEW_INSTANCE) end
         anchorTarget.zone = zone
         ns.RefreshAll()
@@ -912,12 +1294,16 @@ function DungeonProgressTracker.isNpcTrackedInDungeon(unit)
     return WATCH_UNITS[unit] or unit:find("^nameplate%d") or unit:find("^boss%d")
 end
 
+local SWEEP_UNITS = { "target", "focus", "mouseover" }
+for i = 1, 4 do SWEEP_UNITS[#SWEEP_UNITS + 1] = "party" .. i .. "target" end
+for i = 1, 5 do SWEEP_UNITS[#SWEEP_UNITS + 1] = "boss" .. i end
+for i = 1, 40 do SWEEP_UNITS[#SWEEP_UNITS + 1] = "nameplate" .. i end
+
 function DungeonProgressTracker.sweepDeaths()
     if not unitState.current then return end
-    DungeonProgressTracker.verifyUnitDeath("target"); DungeonProgressTracker.verifyUnitDeath("focus"); DungeonProgressTracker.verifyUnitDeath("mouseover")
-    for entryKey = 1, 4 do DungeonProgressTracker.verifyUnitDeath("party" .. entryKey .. "target") end
-    for entryKey = 1, 5 do DungeonProgressTracker.verifyUnitDeath("boss" .. entryKey) end
-    for entryKey = 1, 40 do DungeonProgressTracker.verifyUnitDeath("nameplate" .. entryKey) end
+    for i = 1, #SWEEP_UNITS do
+        DungeonProgressTracker.verifyUnitDeath(SWEEP_UNITS[i])
+    end
 end
 ns.SweepDeaths = DungeonProgressTracker.sweepDeaths
 
@@ -992,6 +1378,151 @@ function DungeonProgressTracker.onEncounter(name, success, encounterID)
     end
 end
 
+local seenDamageMeterSessions = {}
+local seenDamageMeterStarts = {}
+function DungeonProgressTracker.resetDamageMeterSeen()
+    for k in pairs(seenDamageMeterSessions) do seenDamageMeterSessions[k] = nil end
+    for k in pairs(seenDamageMeterStarts) do seenDamageMeterStarts[k] = nil end
+end
+
+function DungeonProgressTracker.seedDamageMeterSessions()
+    if type(C_DamageMeter) ~= "table" or type(C_DamageMeter.GetAvailableCombatSessions) ~= "function" then return end
+    if type(C_DamageMeter.IsDamageMeterAvailable) == "function" then
+        local avail = ns.UnwrapSafeValue(C_DamageMeter.IsDamageMeterAvailable)
+        if ns.IsReadableValue(avail) and avail == false then return end
+    end
+    local sessions = ns.UnwrapSafeValue(C_DamageMeter.GetAvailableCombatSessions)
+    if type(sessions) ~= "table" then return end
+    for _, sess in ipairs(sessions) do
+        if type(sess) == "table" then
+            local sid = ns.CoerceSafeNumber(sess.sessionID or sess.id)
+            local isActive = (ns.IsReadableValue(sess.isActive) and sess.isActive == true)
+                or (ns.IsReadableValue(sess.inProgress) and sess.inProgress == true)
+            if sid and not isActive then
+                seenDamageMeterSessions[sid] = true
+            end
+        end
+    end
+end
+
+function DungeonProgressTracker.checkDamageMeterSessions()
+    local dungeon = unitState.current
+    if not dungeon or type(C_DamageMeter) ~= "table" then return 0 end
+    if type(C_DamageMeter.IsDamageMeterAvailable) == "function" then
+        local avail = ns.UnwrapSafeValue(C_DamageMeter.IsDamageMeterAvailable)
+        if ns.IsReadableValue(avail) and avail == false then return 0 end
+    end
+    if type(C_DamageMeter.GetAvailableCombatSessions) ~= "function" then return 0 end
+    local sessions = ns.UnwrapSafeValue(C_DamageMeter.GetAvailableCombatSessions)
+    if type(sessions) ~= "table" then return 0 end
+
+    local playerDead = type(UnitIsDeadOrGhost) == "function"
+        and ns.IsTruthySafeValue(ns.UnwrapSafeValue(UnitIsDeadOrGhost, "player"))
+    local dmgMetric = (Enum and Enum.DamageMeterType and Enum.DamageMeterType.DamageDone) or 0
+    local matched = 0
+
+    local function resolveSessionEncounter(sess, sid)
+        local encID = ns.CoerceSafeNumber(sess.encounterID)
+        local encName = ns.CoerceSafeString(sess.encounterName)
+            or ns.CoerceSafeString(sess.name)
+            or ns.CoerceSafeString(sess.title)
+        if not encID and (not encName or encName == "")
+            and type(C_DamageMeter.GetCombatSessionFromID) == "function" then
+            local detail = ns.UnwrapSafeValue(C_DamageMeter.GetCombatSessionFromID, sid, dmgMetric)
+            if type(detail) == "table" then
+                encID = ns.CoerceSafeNumber(detail.encounterID)
+                encName = ns.CoerceSafeString(detail.encounterName)
+                    or ns.CoerceSafeString(detail.name)
+                    or ns.CoerceSafeString(detail.title)
+            end
+        end
+
+        local hitIdx, matchedByEncounterID = nil, false
+        if encID then
+            for idx, st in ipairs(dungeon.steps or {}) do
+                if st.encounterID == encID then hitIdx = idx; matchedByEncounterID = true; break end
+            end
+        end
+        if not hitIdx and encName and encName ~= "" then
+            local idx, st = DungeonProgressTracker.stepByName(dungeon, encName)
+            if idx and st and (st.kind == "boss" or st.kind == "rare") then
+                hitIdx = idx
+            else
+                local reported = ns.Normalize(encName)
+                if reported and reported ~= "" then
+                    for idx2, st2 in ipairs(dungeon.steps or {}) do
+                        if st2.requireAll and type(st2.npc) == "table" then
+                            for _, npc in ipairs(st2.npc) do
+                                for _, member in pairs((ns.DungeonMemberNames and ns.DungeonMemberNames[npc]) or {}) do
+                                    if ns.Normalize(member) == reported then
+                                        hitIdx = idx2
+                                        break
+                                    end
+                                end
+                                if hitIdx then break end
+                            end
+                        end
+                        if hitIdx then break end
+                    end
+                end
+            end
+        end
+        return hitIdx, encID, encName, matchedByEncounterID
+    end
+
+    for _, sess in ipairs(sessions) do
+        if type(sess) == "table" then
+            local sid = ns.CoerceSafeNumber(sess.sessionID or sess.id)
+            local isActive = (ns.IsReadableValue(sess.isActive) and sess.isActive == true)
+                or (ns.IsReadableValue(sess.inProgress) and sess.inProgress == true)
+            local isWipe = (ns.IsReadableValue(sess.success) and sess.success == false)
+                or (ns.IsReadableValue(sess.failed) and sess.failed == true)
+                or (ns.IsReadableValue(sess.isWipe) and sess.isWipe == true)
+            local explicitSuccess = (ns.IsReadableValue(sess.success) and sess.success == true)
+                or (ns.IsReadableValue(sess.completed) and sess.completed == true)
+
+            if sid and not seenDamageMeterSessions[sid] then
+                if isActive then
+                    local startKey = tostring(dungeon.key or "") .. ":" .. tostring(sid)
+                    if not seenDamageMeterStarts[startKey] and not playerDead then
+                        local hitIdx, encID, encName = resolveSessionEncounter(sess, sid)
+                        if hitIdx then
+                            local st = dungeon.steps and dungeon.steps[hitIdx]
+                            if st and st.kind == "boss" and not ns.IsRouteStepCompleted(dungeon, hitIdx) then
+                                seenDamageMeterStarts[startKey] = true
+                                local loc = ns.PlayerLocation or Location
+                                if loc and loc.onEncounterStart then
+                                    loc.onEncounterStart(encID, encName)
+                                end
+                            end
+                        end
+                    end
+                elseif isWipe then
+                    seenDamageMeterSessions[sid] = true
+                elseif explicitSuccess then
+                    local hitIdx, encID, encName, matchedByEncounterID = resolveSessionEncounter(sess, sid)
+                    if hitIdx then
+                        seenDamageMeterSessions[sid] = true
+                        local st = dungeon.steps and dungeon.steps[hitIdx]
+                        if st and not ns.IsRouteStepCompleted(dungeon, hitIdx) then
+                            if not st.requireAll or matchedByEncounterID then
+                                DungeonProgressTracker.onEncounter(encName, 1, encID)
+                            else
+                                DungeonProgressTracker.onEncounter(encName, 1, nil)
+                            end
+                            if ns.IsRouteStepCompleted(dungeon, hitIdx) then
+                                matched = matched + 1
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    return matched
+end
+ns.CheckDamageMeterBossKills = DungeonProgressTracker.checkDamageMeterSessions
+
 function DungeonProgressTracker.resolveRareAlert(unit)
     if not ns.db.rareAlert or not unitState.current then return end
     local npc = ns.UnitNpcID(unit)
@@ -1051,6 +1582,33 @@ function DungeonProgressTracker.refreshTarget()
     if changed and i and ns.RefreshMap then ns.RefreshMap() end
 end
 
+function ns.TruncateUTF8Bytes(str, maxBytes)
+    if type(str) ~= "string" then return "" end
+    if type(maxBytes) ~= "number" or maxBytes <= 0 then return "" end
+    if #str <= maxBytes then return str end
+    local len = #str
+    local pos, lastValid = 1, 0
+    while pos <= len do
+        local b = str:byte(pos)
+        local charLen
+        if b <= 0x7F then
+            charLen = 1
+        elseif b >= 0xC2 and b <= 0xDF then
+            charLen = 2
+        elseif b >= 0xE0 and b <= 0xEF then
+            charLen = 3
+        elseif b >= 0xF0 and b <= 0xF4 then
+            charLen = 4
+        else
+            charLen = 1
+        end
+        if pos + charLen - 1 > maxBytes then break end
+        lastValid = pos + charLen - 1
+        pos = pos + charLen
+    end
+    return lastValid > 0 and str:sub(1, lastValid) or ""
+end
+
 function ns.BroadcastCurrentStepToChat()
     local dataEntry = unitState.current or unitState.viewed
     if not dataEntry then return end
@@ -1068,11 +1626,17 @@ function ns.BroadcastCurrentStepToChat()
     local step = dataEntry.steps[i]
     local buttonWidget = ns.ResolveBossEncounterOrderIndex(dataEntry, i)
     local msg = ("[%s] %s%s: %s"):format(L.TITLE, buttonWidget and (buttonWidget .. " ") or "", translationHelper(step.name), ns.FirstSentence(translationHelper(step.tip)))
-    if #msg > 250 then msg = msg:sub(1, 247) .. "..." end
+    if #msg > 250 then msg = ns.TruncateUTF8Bytes(msg, 247) .. "..." end
     local inInstanceGroup = LE_PARTY_CATEGORY_INSTANCE and ns.IsTruthySafeValue(ns.UnwrapSafeValue(IsInGroup, LE_PARTY_CATEGORY_INSTANCE))
-    local channel = inInstanceGroup and "INSTANCE_CHAT" or (ns.IsTruthySafeValue(ns.UnwrapSafeValue(IsInGroup)) and "PARTY") or nil
+    local inRaid = ns.IsTruthySafeValue(ns.UnwrapSafeValue(IsInRaid))
+    local inGroup = ns.IsTruthySafeValue(ns.UnwrapSafeValue(IsInGroup))
+    local channel = inInstanceGroup and "INSTANCE_CHAT"
+        or (inRaid and "RAID")
+        or (inGroup and "PARTY")
+        or nil
     if not channel then ns.Print(msg); return end
     local send = (C_ChatInfo and C_ChatInfo.SendChatMessage) or SendChatMessage
+    if type(send) ~= "function" then ns.Print(msg); return end
     local isCallOk = pcall(send, msg, channel)
     if not isCallOk then ns.Print(msg) end
 end
@@ -1105,7 +1669,8 @@ local EVENTS = {
     "PLAYER_LEAVING_WORLD", "PLAYER_DEAD", "PLAYER_ALIVE", "PLAYER_UNGHOST",
     "PLAYER_TARGET_CHANGED", "UNIT_HEALTH", "NAME_PLATE_UNIT_ADDED",
     "LOOT_OPENED", "GOSSIP_SHOW", "QUEST_DETAIL", "QUEST_PROGRESS", "QUEST_COMPLETE", "QUEST_GREETING",
-    "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "UPDATE_MOUSEOVER_UNIT", "UNIT_TARGET", "CHAT_MSG_SYSTEM", "CHAT_MSG_ADDON", "GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT",
+    "ENCOUNTER_START", "ENCOUNTER_END", "BOSS_KILL", "DAMAGE_METER_COMBAT_SESSION_UPDATED", "DAMAGE_METER_RESET",
+    "UPDATE_MOUSEOVER_UNIT", "UNIT_TARGET", "CHAT_MSG_SYSTEM", "CHAT_MSG_ADDON", "GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT",
     "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
     "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_REMOVED", "BAG_UPDATE_DELAYED", "BANKFRAME_OPENED", "PLAYERBANKSLOTS_CHANGED", "UPDATE_FACTION",
 }
@@ -1120,17 +1685,14 @@ EVENT_DISPATCH_TABLE.ADDON_LOADED = function(name)
     if name == "Blizzard_WorldMap" and ns.InitWorldMap then ns.InitWorldMap() end
 end
 EVENT_DISPATCH_TABLE.PLAYER_LOGIN = function()
+    ns._playerFaction = nil
+    nextStepCache.d = nil
     if not ns.db then ns.InitDB() end
     ns.ready = true
 
     if ns.CreateIcon then pcall(ns.CreateIcon) end
     if ns.InitWorldMap then pcall(ns.InitWorldMap) end
     if ns.RegisterOptionsPanel then pcall(ns.RegisterOptionsPanel) end
-    if C_Timer and C_Timer.NewTicker then
-        C_Timer.NewTicker(30, function()
-            if unitState.current then ns.char.progress.lastSeen = time() end
-        end)
-    end
 end
 EVENT_DISPATCH_TABLE.PLAYER_LOGOUT = function()
     if unitState.current and ns.char then
@@ -1139,10 +1701,14 @@ EVENT_DISPATCH_TABLE.PLAYER_LOGOUT = function()
     end
 end
 EVENT_DISPATCH_TABLE.PLAYER_ENTERING_WORLD = function(isInitialLogin, isReloadingUi)
+    ns._playerFaction = nil
+    nextStepCache.d = nil
     if Location.setReloading then
         Location.setReloading(ns.IsTruthySafeValue(isInitialLogin) or ns.IsTruthySafeValue(isReloadingUi))
     end
+    if ns.IndoorGPS and ns.IndoorGPS.StopWingProbe then ns.IndoorGPS.StopWingProbe() end
     Location.reset()
+    DungeonProgressTracker.seedDamageMeterSessions()
     unitState.detectedWing, unitState.wingOverride, unitState.detectInstanceScope = nil, nil, nil
     ns.UpdateLocation()
 
@@ -1162,7 +1728,10 @@ EVENT_DISPATCH_TABLE.PLAYER_STOPPED_MOVING = function() if Location.stopped then
 EVENT_DISPATCH_TABLE.PLAYER_DEAD = function() if Location.lifeChanged then Location.lifeChanged("PLAYER_DEAD") end end
 EVENT_DISPATCH_TABLE.PLAYER_ALIVE = function() if Location.lifeChanged then Location.lifeChanged("PLAYER_ALIVE") end end
 EVENT_DISPATCH_TABLE.PLAYER_UNGHOST = function() if Location.lifeChanged then Location.lifeChanged("PLAYER_UNGHOST") end end
-EVENT_DISPATCH_TABLE.PLAYER_LEAVING_WORLD = function() if Location.leave then Location.leave() else Location.reset() end end
+EVENT_DISPATCH_TABLE.PLAYER_LEAVING_WORLD = function()
+    if ns.IndoorGPS and ns.IndoorGPS.StopWingProbe then ns.IndoorGPS.StopWingProbe() end
+    if Location.leave then Location.leave() else Location.reset() end
+end
 EVENT_DISPATCH_TABLE.NAME_PLATE_UNIT_REMOVED = function(unit) Location.nameplate(unit, true) end
 EVENT_DISPATCH_TABLE.UNIT_HEALTH = function(unit) if unitState.current and DungeonProgressTracker.isNpcTrackedInDungeon(unit) then DungeonProgressTracker.verifyUnitDeath(unit) end end
 EVENT_DISPATCH_TABLE.NAME_PLATE_UNIT_ADDED = function(unit)
@@ -1186,10 +1755,12 @@ EVENT_DISPATCH_TABLE.GET_ITEM_INFO_RECEIVED = function(itemID, success)
 
     if not entityID or not (ns.itemRequested[entityID] or ns.itemAsked[entityID]
         or ns.itemMissing[entityID] or ns.itemSeen[entityID]) then return end
-    if success == true then
-        ns.itemMissing[entityID] = nil
-    elseif success == false and not ns.itemSeen[entityID] then
-        ns.itemMissing[entityID] = true
+    if ns.IsReadableValue(success) then
+        if success == true then
+            ns.itemMissing[entityID] = nil
+        elseif success == false and not ns.itemSeen[entityID] then
+            ns.itemMissing[entityID] = true
+        end
     end
     if itemRefreshQueued or not (C_Timer and C_Timer.After) then return end
     itemRefreshQueued = true
@@ -1245,6 +1816,12 @@ EVENT_DISPATCH_TABLE.ENCOUNTER_START = function(id, name)
 end
 EVENT_DISPATCH_TABLE.ENCOUNTER_END = function(id, name, _, _, success) DungeonProgressTracker.onEncounter(name, success, id) end
 EVENT_DISPATCH_TABLE.BOSS_KILL = function(id, name) DungeonProgressTracker.onEncounter(name, nil, id) end
+EVENT_DISPATCH_TABLE.DAMAGE_METER_COMBAT_SESSION_UPDATED = function()
+    DungeonProgressTracker.checkDamageMeterSessions()
+end
+EVENT_DISPATCH_TABLE.DAMAGE_METER_RESET = function()
+    DungeonProgressTracker.resetDamageMeterSeen()
+end
 EVENT_DISPATCH_TABLE.PLAYER_REGEN_DISABLED = function()
     unitState.inCombat = true
     if ns.ApplyAlpha then ns.ApplyAlpha() end
@@ -1254,7 +1831,13 @@ EVENT_DISPATCH_TABLE.PLAYER_REGEN_ENABLED = function()
     Location.stopped()
     if ns.ApplyAlpha then ns.ApplyAlpha() end
     DungeonProgressTracker.sweepDeaths()
-    if C_Timer and C_Timer.After then C_Timer.After(1.5, DungeonProgressTracker.sweepDeaths) end
+    DungeonProgressTracker.checkDamageMeterSessions()
+    if C_Timer and C_Timer.After then
+        C_Timer.After(1.5, function()
+            DungeonProgressTracker.sweepDeaths()
+            DungeonProgressTracker.checkDamageMeterSessions()
+        end)
+    end
 end
 
 eventFrame:SetScript("OnEvent", function(_, event, ...)
@@ -1266,9 +1849,27 @@ eventFrame:SetScript("OnEvent", function(_, event, ...)
     end
 end)
 
+function ns.ToggleFieldMap(quiet)
+    if not ns.db then ns.InitDB() end
+    ns.db.fieldMap = not ns.db.fieldMap
+    if ns.RefreshFieldMap then ns.RefreshFieldMap() end
+    if ns.DungeonRouteWindow and ns.DungeonRouteWindow.syncOverlayButton then
+        ns.DungeonRouteWindow.syncOverlayButton()
+    end
+    DungeonProgressTracker.refreshOpenConfig()
+    if not quiet and not unitState.current and not ns.fieldMapEdit then
+        local status = L.FIELD_MAP .. ": " .. ns.FormatEnabledStateLabel(ns.db.fieldMap)
+        if ns.db.fieldMap and L.FIELD_MAP_OUTSIDE then
+            status = status .. " (" .. L.FIELD_MAP_OUTSIDE .. ")"
+        end
+        ns.Print(status)
+    end
+end
+
 function BayzUI_DungeonGuide_Toggle() if ns.ToggleMap then ns.ToggleMap() end end
 function BayzUI_DungeonGuide_MarkNext() ns.CompleteNextRouteStep() end
 function BayzUI_DungeonGuide_Announce() ns.BroadcastCurrentStepToChat() end
+function BayzUI_DungeonGuide_ToggleFieldMap() ns.ToggleFieldMap() end
 
 local mapKeyButton = CreateFrame("Button", "BayzUI_DungeonGuideMapKey", UIParent)
 mapKeyButton:SetSize(1, 1)
@@ -1278,18 +1879,95 @@ mapKeyButton:SetScript("OnClick", function() if ns.ToggleMap then ns.ToggleMap()
 mapKeyButton:EnableMouse(false)
 local mapKeysSet = ""
 
+local fieldMapKeyButton = CreateFrame("Button", "BayzUI_DungeonGuideFieldMapKey", UIParent)
+fieldMapKeyButton:SetSize(1, 1)
+fieldMapKeyButton:SetPoint("TOPLEFT", UIParent, "TOPLEFT", -10, 10)
+fieldMapKeyButton:SetScript("OnClick", function() ns.ToggleFieldMap() end)
+fieldMapKeyButton:EnableMouse(false)
+local fieldMapKeySet = ""
+
+function DungeonProgressTracker.inDungeonOrRaid()
+    local _, itype = ns.InstanceInfo()
+    if itype == "party" or itype == "raid" then return true end
+    local okList, list = pcall(ns.DungeonCandidates)
+    return okList and type(list) == "table" and #list > 0
+end
+
+function DungeonProgressTracker.worldMapKeys()
+    local keys = {}
+    if type(GetBindingKey) == "function" then
+        local function collect(...)
+            local n = select("#", ...)
+            for i = 1, n do
+                local key = select(i, ...)
+                if ns.CoerceSafeString then key = ns.CoerceSafeString(key) end
+                if type(key) == "string" and key ~= "" then keys[#keys + 1] = key:upper() end
+            end
+        end
+        collect(GetBindingKey("TOGGLEWORLDMAP"))
+    end
+    if #keys == 0 then keys[1] = "M" end
+    return keys
+end
+
 function DungeonProgressTracker.wantedMapKeys()
     if not ns.db or ns.db.mapKeyInDungeon == false then return "" end
     local okList, list = pcall(ns.DungeonCandidates)
     if not okList or type(list) ~= "table" or #list == 0 then return "" end
-    local keys = {}
-    if type(GetBindingKey) == "function" then
-        for _, key in ipairs({ GetBindingKey("TOGGLEWORLDMAP") }) do
-            if type(key) == "string" and key ~= "" then keys[#keys + 1] = key end
+    return table.concat(DungeonProgressTracker.worldMapKeys(), ",")
+end
+
+function DungeonProgressTracker.wantedFieldMapKey()
+    if not ns.db then return "" end
+    local key = ns.NormalizeFieldMapKey(ns.db.fieldMapKey)
+    if key == "" then return "" end
+    if not DungeonProgressTracker.inDungeonOrRaid() then return "" end
+    return key
+end
+
+function ns.DescribeFieldMapKeyConflict(key)
+    key = ns.NormalizeFieldMapKey(key)
+    if key == "" then return nil end
+    if ns.db and ns.db.mapKeyInDungeon ~= false then
+        for _, mkey in ipairs(DungeonProgressTracker.worldMapKeys()) do
+            if mkey == key then
+                return L.FIELD_KEY_CONFLICT:format(key, L.FIELD_KEY_CONFLICT_MAP), "BAYZUIDUNGEONGUIDE_MAPKEY"
+            end
         end
     end
-    if #keys == 0 then keys[1] = "M" end
-    return table.concat(keys, ",")
+    if type(GetBindingAction) == "function" then
+        local action = ns.CoerceSafeString(ns.UnwrapSafeValue(GetBindingAction, key, true))
+        if (not action or action == "") then
+            action = ns.CoerceSafeString(ns.UnwrapSafeValue(GetBindingAction, key))
+        end
+        if action and action ~= "" and action ~= "BAYZUIDUNGEONGUIDE_FIELD_MAP" then
+            local pretty = ns.CoerceSafeString(_G["BINDING_NAME_" .. action]) or action
+            return L.FIELD_KEY_CONFLICT:format(key, pretty), action
+        end
+    end
+    return nil
+end
+
+function ns.GetFieldMapKeyTooltip()
+    local base = L.FIELD_KEY_TIP or ""
+    local key = ns.db and ns.NormalizeFieldMapKey(ns.db.fieldMapKey) or ""
+    local conflict = ns.DescribeFieldMapKeyConflict(key)
+    if conflict then
+        return base .. "\n\n|cffffcf68" .. conflict .. "|r"
+    end
+    return base
+end
+
+function ns.SetFieldMapKey(key)
+    if not ns.db then ns.InitDB() end
+    key = ns.NormalizeFieldMapKey(key)
+    ns.db.fieldMapKey = key
+    ns.UpdateFieldMapKey()
+    local conflict = ns.DescribeFieldMapKeyConflict(key)
+    if conflict then
+        ns.Print("|cffffcf68" .. conflict .. "|r")
+    end
+    return key, conflict
 end
 
 function ns.UpdateDungeonMapKey()
@@ -1301,6 +1979,18 @@ function ns.UpdateDungeonMapKey()
         SetOverrideBindingClick(mapKeyButton, true, key, "BayzUI_DungeonGuideMapKey")
     end
     mapKeysSet = want
+    if fieldMapKeySet ~= "" then ns.UpdateFieldMapKey(true) end
+end
+
+function ns.UpdateFieldMapKey(force)
+    local want = DungeonProgressTracker.wantedFieldMapKey()
+    if not force and want == fieldMapKeySet then return end
+    if InCombatLockdown and InCombatLockdown() then return end
+    if ClearOverrideBindings then ClearOverrideBindings(fieldMapKeyButton) end
+    if want ~= "" and SetOverrideBindingClick then
+        SetOverrideBindingClick(fieldMapKeyButton, true, want, "BayzUI_DungeonGuideFieldMapKey")
+    end
+    fieldMapKeySet = want
 end
 
 local mapKeyEvents = CreateFrame("Frame")
@@ -1309,9 +1999,13 @@ for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "ZONE_CHANGED_NEW_AREA", "UPDA
 end
 mapKeyEvents:SetScript("OnEvent", function(_, event)
     pcall(ns.UpdateDungeonMapKey)
+    pcall(ns.UpdateFieldMapKey)
 
     if event == "PLAYER_ENTERING_WORLD" and C_Timer and C_Timer.After then
-        C_Timer.After(2, function() pcall(ns.UpdateDungeonMapKey) end)
+        C_Timer.After(2, function()
+            pcall(ns.UpdateDungeonMapKey)
+            pcall(ns.UpdateFieldMapKey)
+        end)
     end
 end)
 
@@ -1344,6 +2038,99 @@ SlashCmdList.BAYZUIDUNGEONGUIDE = function(msg)
     elseif cmd == "config" or cmd == "opt" or cmd == "options" or cmd == "settings" or cmd == "설정" then
         if ns.ToggleConfig then ns.ToggleConfig() end
     elseif cmd == "history" or cmd == "결산" then ns.ShowEarningsHistory()
+    elseif cmd == "overlay" or cmd == "field" or cmd == "오버레이" then
+        local sub, arg = rest:match("^(%S*)%s*(.-)$")
+        if sub == "" or sub == "toggle" then
+            ns.ToggleFieldMap(true)
+            local status = L.FIELD_MAP .. ": " .. ns.FormatEnabledStateLabel(ns.db.fieldMap)
+            if ns.db.fieldMap and not unitState.current and L.FIELD_MAP_OUTSIDE then
+                status = status .. " (" .. L.FIELD_MAP_OUTSIDE .. ")"
+            end
+            ns.Print(status)
+        elseif sub == "style" then
+            local style = ns.NormalizeFieldStyle(arg)
+            ns.db.fieldStyle = style
+            if ns.RefreshFieldMap then ns.RefreshFieldMap() end
+            DungeonProgressTracker.refreshOpenConfig()
+            local label = L["FIELD_STYLE_" .. style:upper()] or style
+            ns.Print(L.FIELD_STYLE_SET:format(label))
+        elseif sub == "key" then
+            local key = ns.SetFieldMapKey(arg)
+            DungeonProgressTracker.refreshOpenConfig()
+            ns.Print(L.FIELD_KEY_SET:format(key ~= "" and key or L.FIELD_KEY_NONE))
+        elseif sub == "reset" then
+            ns.db.frames.fieldMap = nil
+            ns.db.fieldSize = DEFAULTS.fieldSize
+            ns.db.fieldOpacity = DEFAULTS.fieldOpacity
+            ns.db.fieldZoom = DEFAULTS.fieldZoom
+            ns.db.fieldStyle = DEFAULTS.fieldStyle
+            if ns.ResetFieldMapPosition then ns.ResetFieldMapPosition() end
+            if ns.RefreshFieldMap then ns.RefreshFieldMap() end
+            DungeonProgressTracker.refreshOpenConfig()
+            ns.Print(L.RESET_POS_DONE)
+        else
+            ns.ToggleFieldMap(true)
+            local status = L.FIELD_MAP .. ": " .. ns.FormatEnabledStateLabel(ns.db.fieldMap)
+            if ns.db.fieldMap and not unitState.current and L.FIELD_MAP_OUTSIDE then
+                status = status .. " (" .. L.FIELD_MAP_OUTSIDE .. ")"
+            end
+            ns.Print(status)
+        end
+    elseif cmd == "gps" or cmd == "위치" then
+        local sub = rest:match("^(%S*)") or ""
+        if sub == "on" or sub == "enable" then
+            ns.SetPlayerLocEnabled(true)
+            DungeonProgressTracker.refreshOpenConfig()
+            ns.Print(L.OPT_INDOOR_GPS:format(ns.FormatEnabledStateLabel(true)))
+        elseif sub == "off" or sub == "disable" then
+            ns.SetPlayerLocEnabled(false)
+            DungeonProgressTracker.refreshOpenConfig()
+            ns.Print(L.OPT_INDOOR_GPS:format(ns.FormatEnabledStateLabel(false)))
+        elseif sub == "toggle" then
+            local nextOn = ns.SetPlayerLocEnabled(not ns.IsPlayerLocEnabled())
+            DungeonProgressTracker.refreshOpenConfig()
+            ns.Print(L.OPT_INDOOR_GPS:format(ns.FormatEnabledStateLabel(nextOn)))
+        elseif sub == "resume" or sub == "retry" then
+            ns.SetPlayerLocEnabled(true)
+            DungeonProgressTracker.refreshOpenConfig()
+            ns.Print(L.GPS_RESUMED)
+        elseif sub == "diag" or sub == "debug" then
+            if ns.IndoorGPS and ns.IndoorGPS.DiagString then
+                ns.Print(ns.IndoorGPS.DiagString())
+            end
+            if ns.PlayerLocation and ns.PlayerLocation.DebugString then
+                ns.Print(ns.PlayerLocation.DebugString())
+            end
+        else
+            local st = ns.IndoorGPS and ns.IndoorGPS.GetStatus and ns.IndoorGPS.GetStatus()
+            local detail
+            if not st or not st.enabled then
+                detail = L.GPS_STATE_OFF
+            elseif st.locked then
+                detail = L.GPS_STATE_LOCKED:format(tostring(st.mode or "gps3d"), st.anchorsUsed or 0, st.rmsErr or 0)
+            elseif st.yielded then
+                detail = L.GPS_STATE_YIELDED:format(tostring(st.yieldReason or "external"))
+            elseif st.apiBlocked then
+                detail = L.GPS_STATE_UNAVAIL
+            else
+                detail = L.GPS_STATE_SEARCHING
+            end
+            local diag = ""
+            if st then
+                local locSt = ns.PlayerLocation and ns.PlayerLocation._state
+                local f2 = locSt and locSt.freeActive and "2D" or "1D"
+                local hdg = (locSt and locSt.liveFacing) and ("%.0f°"):format(math.deg(locSt.liveFacing)) or "-"
+                diag = (" [mode=%s hdg=%s dist=%s scr=%s obs=%d good=%d]"):format(
+                    f2, hdg, st.hasDist and "Y" or "N", st.hasScreen and "Y" or "N",
+                    st.obsCount or 0, st.goodNodes or 0)
+            end
+            ns.Print(L.GPS_STATUS_FMT:format(detail) .. diag)
+        end
+    elseif cmd == "find" or cmd == "me" or cmd == "내위치" then
+        if ns.CenterOnPlayer and ns.CenterOnPlayer(true) then
+            return
+        end
+        ns.Print(L.FIND_ME_OUTSIDE or "Enter a dungeon to locate your position.")
     elseif cmd == "hud" then ns.db.hud = not ns.db.hud; ns.RefreshHUD(); ns.Print(L.OPT_HUD:format(ns.FormatEnabledStateLabel(ns.db.hud)))
     elseif cmd == "next" or cmd == "skip" then ns.CompleteNextRouteStep()
     elseif cmd == "undo" then ns.UndoLastCompletedStep()
@@ -1381,8 +2168,27 @@ SlashCmdList.BAYZUIDUNGEONGUIDE = function(msg)
             zhtw = "zhTW", tw = "zhTW",
         })[rest]
         ns.ChangeLanguage(want)
+    elseif cmd == "tactic" or cmd == "tactics" or cmd == "raid" or cmd == "전술" or cmd == "전술도" then
+        if ns.RaidTacticsView and ns.RaidTacticsView.Toggle then
+            local dk = (rest and rest ~= "" and ns.HasRaidTactics and ns.HasRaidTactics(rest)) and rest or nil
+            ns.RaidTacticsView.Toggle(dk)
+        end
     elseif cmd == "map" then
-        ns.SetMapStyle("blizzard")
+        if rest == "official" or rest == "art" or rest == "공식" then
+            ns.db.viewOfficial = true
+            ns.db.view3d = false
+            if ns.RefreshMap then ns.RefreshMap(true) end
+        elseif rest == "3d" then
+            ns.db.viewOfficial = false
+            ns.db.view3d = true
+            if ns.RefreshMap then ns.RefreshMap(true) end
+        elseif rest == "2d" then
+            ns.db.viewOfficial = false
+            ns.db.view3d = false
+            if ns.RefreshMap then ns.RefreshMap(true) end
+        else
+            ns.SetMapStyle("blizzard")
+        end
     elseif cmd == "wing" or cmd == "지역" or cmd == "구역" then
         if rest == "auto" or rest == "자동" then
             unitState.wingOverride, unitState.detectedWing = nil, nil

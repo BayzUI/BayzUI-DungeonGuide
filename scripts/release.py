@@ -13,7 +13,7 @@ import uuid
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
-EXCLUDED = {'.git', '.github', 'scripts', 'dist', 'docs', 'tests', '__pycache__', '.venv', 'node_modules'}
+EXCLUDED = {'.git', '.github', 'scripts', 'dist', 'docs', 'assets', 'tests', '__pycache__', '.venv', 'node_modules'}
 EXTENSIONS = {'.lua', '.xml', '.toc', '.tga', '.blp', '.png', '.jpg', '.jpeg', '.ogg', '.mp3', '.wav', '.ttf', '.otf', '.txt'}
 
 def validate_references(files, toc):

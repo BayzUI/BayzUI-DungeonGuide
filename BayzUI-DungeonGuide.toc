@@ -49,8 +49,13 @@ Data\RoutePaths.lua
 Data\Views3D.lua
 Data\FloorAreas.lua
 Data\LocationAnchors.lua
+Data\FloorHeights.lua
+Data\OfficialMaps.lua
+Data\BossSpells.lua
+Data\RaidTactics.lua
 Data\LootNames.lua
 Modules\ProgressTracker.lua
+Modules\IndoorGPS.lua
 Modules\PlayerTracker.lua
 Modules\DungeonSettlement.lua
 Modules\ForeverCompanion.lua
@@ -58,7 +63,8 @@ Modules\EntranceArrow.lua
 UI\DungeonMapWindow.lua
 UI\DungeonExtras.lua
 UI\Map3D.lua
-UI\LanguageDropdown.lua
+UI\OfficialMap.lua
+UI\RaidTacticsView.lua
 UI\OptionsWindow.lua
 UI\HUD.lua
 UI\WorldMapPins.lua

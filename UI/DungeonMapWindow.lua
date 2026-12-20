@@ -7,9 +7,9 @@ local unitState = ns.state
 
 local HEADER, PAD, LISTW = 28, 6, 268
 local LIST_CONTENT_W = LISTW - PAD - 24
-local FOOT_H = 14
+local FOOT_H = 16
 
-local FLOOR_ROW, FLOOR_MIN, LEGEND_ROW = 24, 170, 18
+local FLOOR_ROW, LEGEND_ROW = 24, 18
 local DD_W = 200
 local BOX_MIN_W = 60
 local NEXT_MIN_W = 60
@@ -71,7 +71,7 @@ function DungeonRouteWindow.resolveCategory(step)
     return CAT[step.kind] and step.kind or "boss"
 end
 
-local containerFrame, canvasFrame, map2DLayer, overlay, mapTex, noMapText, titleStr, footerRegion, legend, itemList, menu, picker
+local containerFrame, canvasFrame, map2DLayer, overlay, mapTex, noMapText, titleStr, footerRegion, legend, itemList, picker
 local markers, alts, links, rowWidgets, qrows, masks, tiles, questSpotPins = {}, {}, {}, {}, {}, {}, {}, {}
 local hoveredQuestRow, questModFrame
 local floorBtn, floorNext, floorList, floorRows = nil, nil, nil, {}
@@ -85,7 +85,9 @@ local entranceMark, tabRoute, tabQuest, tabNotes, progressText, tipText, questNo
 local orientationBadge
 local listScroll, listContent, listScrollKey, listRestoreOffset
 local listOffsets = {}
-local zoomReset
+local zoomReset, findMeBtn, roomBadge, floorModeBtn, overlayBtn
+local entranceBtn, tacticsBtn
+local lastSingleFloor = {}
 local navigation, baseView, nav = {}, nil, nil
 
 function DungeonRouteWindow.applyPanelBackdrop(f, a)
@@ -125,9 +127,24 @@ function DungeonRouteWindow.createStyledButton(parent, text, w, tip, onClick)
     function buttonWidget:GetFontString() return labelRegion end
     buttonWidget:SetScript("OnClick", onClick)
     buttonWidget:SetScript("OnEnter", function(self)
-        if self.SetBackdropColor then
-            self:SetBackdropColor(0.18, 0.23, 0.29, 1.00)
-            self:SetBackdropBorderColor(0.918, 0.514, 0.494, 1.00)
+        local isTab = type(self) == "table" and rawget(self, "__bzTab") ~= nil
+        if not isTab then
+            local tone = type(self) == "table" and rawget(self, "__bzTone") or nil
+            if tone == "red" then
+                if ns.UIKit and ns.UIKit.SetButtonStateColors then
+                    ns.UIKit:SetButtonStateColors(self, 0.34, 0.14, 0.15, 1.00, 0.96, 0.46, 0.43, 1.00)
+                elseif self.SetBackdropColor then
+                    self:SetBackdropColor(0.34, 0.14, 0.15, 1.00)
+                    if self.SetBackdropBorderColor then self:SetBackdropBorderColor(0.96, 0.46, 0.43, 1.00) end
+                end
+            else
+                if ns.UIKit and ns.UIKit.SetButtonStateColors then
+                    ns.UIKit:SetButtonStateColors(self, 0.18, 0.23, 0.29, 1.00, 0.918, 0.514, 0.494, 1.00)
+                elseif self.SetBackdropColor then
+                    self:SetBackdropColor(0.18, 0.23, 0.29, 1.00)
+                    if self.SetBackdropBorderColor then self:SetBackdropBorderColor(0.918, 0.514, 0.494, 1.00) end
+                end
+            end
         end
         if tip then
             GameTooltip:SetOwner(self, "ANCHOR_TOP")
@@ -136,15 +153,57 @@ function DungeonRouteWindow.createStyledButton(parent, text, w, tip, onClick)
         end
     end)
     buttonWidget:SetScript("OnLeave", function(self)
-        if self.SetBackdropColor then
-            self:SetBackdropColor(0.114, 0.157, 0.192, 0.96)
-            self:SetBackdropBorderColor(0.204, 0.298, 0.357, 1.00)
+        local isTab = type(self) == "table" and rawget(self, "__bzTab") ~= nil
+        if not isTab then
+            local tone = type(self) == "table" and rawget(self, "__bzTone") or nil
+            if tone == "red" then
+                if ns.UIKit and ns.UIKit.SetButtonStateColors then
+                    ns.UIKit:SetButtonStateColors(self, 0.227, 0.110, 0.118, 1.00, 0.878, 0.388, 0.361, 1.00)
+                elseif self.SetBackdropColor then
+                    self:SetBackdropColor(0.227, 0.110, 0.118, 1.00)
+                    if self.SetBackdropBorderColor then self:SetBackdropBorderColor(0.878, 0.388, 0.361, 1.00) end
+                end
+            else
+                if ns.UIKit and ns.UIKit.SetButtonStateColors then
+                    ns.UIKit:SetButtonStateColors(self, 0.114, 0.157, 0.192, 0.96, 0.204, 0.298, 0.357, 1.00)
+                elseif self.SetBackdropColor then
+                    self:SetBackdropColor(0.114, 0.157, 0.192, 0.96)
+                    if self.SetBackdropBorderColor then self:SetBackdropBorderColor(0.204, 0.298, 0.357, 1.00) end
+                end
+            end
         end
         if tip then GameTooltip_Hide() end
     end)
     buttonWidget:SetScript("OnMouseDown", function() labelRegion:SetPoint("CENTER", 1, -1) end)
     buttonWidget:SetScript("OnMouseUp", function() labelRegion:SetPoint("CENTER", 0, 0) end)
     return buttonWidget
+end
+
+function DungeonRouteWindow.applyCloseButtonTone(btn)
+    if not btn then return end
+    btn.__bzTone = "red"
+    if ns.Skin and ns.Skin.Button then
+        ns.Skin.Button(btn, "red")
+    end
+    if ns.UIKit and ns.UIKit.SetButtonStateColors then
+        ns.UIKit:SetButtonStateColors(btn, 0.227, 0.110, 0.118, 1.00, 0.878, 0.388, 0.361, 1.00)
+    elseif btn.SetBackdropColor then
+        btn:SetBackdropColor(0.227, 0.110, 0.118, 1.00)
+        if btn.SetBackdropBorderColor then btn:SetBackdropBorderColor(0.878, 0.388, 0.361, 1.00) end
+    end
+    if btn.label and btn.label.SetTextColor then
+        btn.label:SetTextColor(1, 0.96, 0.95)
+    end
+end
+
+function DungeonRouteWindow.closeAllPopups(except)
+    if picker and picker ~= except and picker.Hide then picker:Hide() end
+    if floorList and floorList ~= except and floorList.Hide then floorList:Hide() end
+    local fm = DungeonRouteWindow.findMeMenu
+    if fm and fm ~= except and fm.Hide then fm:Hide() end
+    if ns.Map3D and ns.Map3D.CloseMenus then
+        ns.Map3D.CloseMenus(except)
+    end
 end
 
 function DungeonRouteWindow.getSafeFrameWidth(f, def) return ns.CoerceSafeNumber(ns.UnwrapSafeValue(f and f.GetWidth, f)) or def or 0 end
@@ -303,15 +362,15 @@ function DungeonRouteWindow.resolveNavigationView(d, page)
     return {nav.x-baseView[3]/nav.zoom/2, nav.y-baseView[4]/nav.zoom/2, baseView[3]/nav.zoom, baseView[4]/nav.zoom}
 end
 function DungeonRouteWindow.zoomMap(delta)
-    if not nav or unitState.edit then return end
+    if not nav or unitState.edit or not canvasFrame then return end
     local previousVal = nav.zoom
     local cxVal, cyVal = ns.UnwrapSafeValue(GetCursorPosition)
     cxVal, cyVal = ns.CoerceSafeNumber(cxVal), ns.CoerceSafeNumber(cyVal)
-    local esVal = ns.CoerceSafeNumber(ns.UnwrapSafeValue(canvasFrame.GetEffectiveScale, canvasFrame)) or 1
-    local left = ns.CoerceSafeNumber(ns.UnwrapSafeValue(canvasFrame.GetLeft, canvasFrame)) or 0
-    local top = ns.CoerceSafeNumber(ns.UnwrapSafeValue(canvasFrame.GetTop, canvasFrame)) or 0
+    local esVal = ns.CoerceSafeNumber(ns.UnwrapSafeValue(canvasFrame.GetEffectiveScale, canvasFrame))
+    local left = ns.CoerceSafeNumber(ns.UnwrapSafeValue(canvasFrame.GetLeft, canvasFrame))
+    local top = ns.CoerceSafeNumber(ns.UnwrapSafeValue(canvasFrame.GetTop, canvasFrame))
     local cwVal, chVal = DungeonRouteWindow.getSafeFrameWidth(canvasFrame, 380), DungeonRouteWindow.getSafeFrameHeight(canvasFrame, 380)
-    if not cxVal or not cyVal or cwVal <= 0 or chVal <= 0 then return end
+    if not cxVal or not cyVal or not esVal or esVal <= 0 or not left or not top or cwVal <= 0 or chVal <= 0 then return end
     local fxVal = math.max(0, math.min(1, (cxVal/esVal-left)/cwVal))
     local fyVal = math.max(0, math.min(1, (top-cyVal/esVal)/chVal))
     local pxVal, pyVal = view[1]+fxVal*view[3], view[2]+fyVal*view[4]
@@ -357,6 +416,22 @@ function DungeonRouteWindow.stepTooltip(owner, d, index)
     if tactic then GameTooltip:AddLine(tactic, 0.62, 0.90, 0.72, true) end
     local summonHint = ns.ForeverCompanion and ns.ForeverCompanion.GetBossSummonHint and ns.ForeverCompanion.GetBossSummonHint(d.key, step)
     if summonHint then GameTooltip:AddLine(summonHint, 1.0, 0.78, 0.32, true) end
+    if ns.PlayerLocation and ns.PlayerLocation.GetBossNavInfo and ns.PlayerLocation.FormatNavSummary then
+        local _, navSummary = ns.PlayerLocation.GetBossNavInfo(d, index)
+        if navSummary then
+            local navHead, navWarns = ns.PlayerLocation.FormatNavSummary(navSummary)
+            if navHead then GameTooltip:AddLine(navHead, 0.36, 0.90, 0.86, true) end
+            if navWarns then
+                for _, wLine in ipairs(navWarns) do
+                    GameTooltip:AddLine(wLine, 1, 0.75, 0.35, true)
+                end
+            end
+        end
+    end
+    local bossSpells = ns.GetBossSpells and ns.GetBossSpells(d.key, step.id)
+    if bossSpells and #bossSpells > 0 and L.SPELL_TIP_COUNT then
+        GameTooltip:AddLine(L.SPELL_TIP_COUNT:format(#bossSpells), 0.72, 0.82, 1.0, true)
+    end
     local loot = DungeonRouteWindow.visibleStepLoot(step)
     if loot and #loot > 0 then
         GameTooltip:AddLine(" ")
@@ -387,6 +462,7 @@ end
 function DungeonRouteWindow.focusMapPosition(d, pageKey, pos)
     if not pageKey then return end
     unitState.page, unitState.pageManual = pageKey, true
+    DungeonRouteWindow.pendingAutoFloorPage, DungeonRouteWindow.pendingAutoFloorAt = nil, nil
     if pos then
         unitState.mapFocusSerial = (unitState.mapFocusSerial or 0) + 1
         local key = d.key .. "/" .. pageKey
@@ -401,8 +477,10 @@ end
 
 function DungeonRouteWindow.stepClick(d, index, button, fromList)
     local step = d.steps[index]
+    local locOn = (ns.IsPlayerLocEnabled and ns.IsPlayerLocEnabled())
+        or (ns.db and ns.db.showPlayerLoc ~= false and ns.db.indoorGps ~= false)
     if not fromList and button == "LeftButton" and d == unitState.current and not unitState.edit
-        and ns.db and ns.db.showPlayerLoc ~= false
+        and locOn
         and IsShiftKeyDown and IsShiftKeyDown()
         and ns.PlayerLocation and ns.PlayerLocation.SetManualStep then
         if ns.PlayerLocation.SetManualStep(d, index) then
@@ -421,13 +499,30 @@ function DungeonRouteWindow.stepClick(d, index, button, fromList)
         if fromList or unitState.selected ~= index then unitState.selected = index else unitState.selected = nil end
         unitState.cardTrash = nil
         unitState.selectedQuest = nil
-        local pageKey, pos
         if fromList then
-            pageKey, pos = DungeonRouteWindow.stepGeo(d, index)
+            -- Keep the current map floor/overview (never switch floor when clicking a boss in the route list)
+            local curPage = unitState.shownPage
+            if not curPage then
+                local resolved = DungeonRouteWindow.resolveCurrentPage(d)
+                curPage = resolved and resolved.key or nil
+            end
+            if curPage and unitState.selected then
+                local onPage, onPos = DungeonRouteWindow.stepOn(d, index, curPage)
+                if onPage == curPage and onPos then
+                    unitState.mapFocusSerial = (unitState.mapFocusSerial or 0) + 1
+                    local navKey = d.key .. "/" .. curPage
+                    local position = navigation[navKey]
+                    if position then
+                        position.x, position.y = onPos[1], onPos[2]
+                    else
+                        navigation[navKey] = { x = onPos[1], y = onPos[2], zoom = 1 }
+                    end
+                end
+            end
         else
-            pageKey, pos = DungeonRouteWindow.stepShown(d, index)
+            local pageKey, pos = DungeonRouteWindow.stepShown(d, index)
+            DungeonRouteWindow.focusMapPosition(d, pageKey, unitState.selected and pos)
         end
-        DungeonRouteWindow.focusMapPosition(d, pageKey, unitState.selected and pos)
         ns.RefreshMap()
         if ns.RefreshHUD then ns.RefreshHUD() end
     end
@@ -438,10 +533,24 @@ function DungeonRouteWindow.showEntrance(d)
     local start = geo and geo.start
     if not (start and start.pos) then return end
     unitState.selected, unitState.cardTrash, unitState.selectedQuest = nil, nil, nil
-    DungeonRouteWindow.focusMapPosition(d, start.page, start.pos)
+    local curPage = unitState.shownPage
+    local onCurPos = curPage and DungeonRouteWindow.entranceOn(geo, curPage)
+    if onCurPos then
+        unitState.mapFocusSerial = (unitState.mapFocusSerial or 0) + 1
+        local navKey = d.key .. "/" .. curPage
+        local position = navigation[navKey]
+        if position then
+            position.x, position.y = onCurPos[1], onCurPos[2]
+        else
+            navigation[navKey] = { x = onCurPos[1], y = onCurPos[2], zoom = 1 }
+        end
+    else
+        DungeonRouteWindow.focusMapPosition(d, start.page, start.pos)
+    end
     if not DungeonRouteWindow.markKindShown("entrance") then DungeonRouteWindow.toggleMarkKind("entrance") end
     ns.RefreshMap()
     if ns.RefreshHUD then ns.RefreshHUD() end
+    if ns.RefreshFieldMap then ns.RefreshFieldMap() end
 end
 
 function DungeonRouteWindow.resolvePageHasArea(p, area)
@@ -538,7 +647,13 @@ function DungeonRouteWindow.selectFloor(d, pageKey)
             }
         end
     end
+    unitState.pageDungeon, unitState.pageGeo = d, geo
     unitState.page, unitState.pageManual = pageKey, true
+    DungeonRouteWindow.pendingAutoFloorPage, DungeonRouteWindow.pendingAutoFloorAt = nil, nil
+    if d and d.key and ns and ns.db then
+        if type(ns.db.floorPrefs) ~= "table" then ns.db.floorPrefs = {} end
+        ns.db.floorPrefs[d.key] = pageKey
+    end
     unitState.cardTrash = nil
     if d and (not unitState.selected or DungeonRouteWindow.stepOn(d, unitState.selected, pageKey) ~= pageKey) then
 
@@ -548,29 +663,45 @@ function DungeonRouteWindow.selectFloor(d, pageKey)
 end
 
 function DungeonRouteWindow.confirmedFloor(d)
-    if d ~= unitState.current or not unitState.area then return end
+    if d ~= unitState.current then return end
     local geo = DungeonRouteWindow.resolveDungeonFloorGeometry(d)
-    local observed = DungeonRouteWindow.learnedSet(d, geo)
-    if observed and observed[unitState.area] == false then return end
-    local learned = DungeonRouteWindow.learnedPage(d, geo, unitState.area)
-    local found
-    for _, page in ipairs(geo.pages or {}) do
-        if DungeonRouteWindow.resolvePageHasArea(page, unitState.area) then
-            if found then return nil end
-            found = page
+    if unitState.area then
+        local observed = DungeonRouteWindow.learnedSet(d, geo)
+        if not (observed and observed[unitState.area] == false) then
+            local learned = DungeonRouteWindow.learnedPage(d, geo, unitState.area)
+            local found
+            for _, page in ipairs(geo.pages or {}) do
+                if DungeonRouteWindow.resolvePageHasArea(page, unitState.area) then
+                    if found then found = false; break end
+                    found = page
+                end
+            end
+            if found == false then found = nil end
+            if found and learned and found ~= learned then
+                -- ambiguous between area list and learned; fall through to 3D GPS if locked
+            elseif found or learned then
+                return found or learned
+            end
         end
     end
-    if found and learned and found ~= learned then return nil end
-    return found or learned
+    local gps = ns.IndoorGPS and ns.IndoorGPS.GetEstimate and ns.IndoorGPS.GetEstimate(d)
+    if gps and gps.locked and gps.page and geo then
+        local gp = DungeonRouteWindow.resolvePageByKey(geo, gps.page)
+        if gp and gp.key ~= "all" then return gp end
+    end
 end
+
+local AUTO_FLOOR_DEBOUNCE = 0.45
 
 function DungeonRouteWindow.resolveCurrentPage(d)
     if not DungeonRouteWindow.containsMap(d) then return nil end
     local greenVal = DungeonRouteWindow.resolveDungeonFloorGeometry(d)
     if unitState.pageDungeon ~= d or unitState.pageGeo ~= greenVal then
         unitState.pageDungeon, unitState.pageGeo, unitState.page, unitState.pageManual = d, greenVal, nil, false
+        DungeonRouteWindow.pendingAutoFloorPage, DungeonRouteWindow.pendingAutoFloorAt = nil, nil
     end
 
+    local savedPref = d and d.key and ns and ns.db and ns.db.floorPrefs and ns.db.floorPrefs[d.key]
     local allPage = greenVal.all and DungeonRouteWindow.resolvePageByKey(greenVal, greenVal.all.key)
     if allPage and not ns.db.autoFloor then
         if unitState.pageManual and unitState.page then
@@ -592,6 +723,23 @@ function DungeonRouteWindow.resolveCurrentPage(d)
         local p = DungeonRouteWindow.resolvePageByKey(greenVal, unitState.page)
         if p then return p end
     end
+    if here and ns.db and ns.db.autoFloor and not unitState.targetStep then
+        local loc = ns.PlayerLocation
+        local est = loc and loc.GetEstimate and loc.GetEstimate(d)
+        if est and est.active ~= false and est.page and est.page ~= "all" and (est.source == "gps3d" or est.free2d) then
+            local estPage = DungeonRouteWindow.resolvePageByKey(greenVal, est.page)
+            if estPage then
+                local now = (type(GetTime) == "function" and GetTime()) or 0
+                if DungeonRouteWindow.pendingAutoFloorPage == est.page
+                    and (now - (DungeonRouteWindow.pendingAutoFloorAt or 0)) < AUTO_FLOOR_DEBOUNCE
+                    and unitState.shownPage and unitState.shownPage ~= est.page then
+                    local curPage = DungeonRouteWindow.resolvePageByKey(greenVal, unitState.shownPage)
+                    if curPage then return curPage end
+                end
+                return estPage
+            end
+        end
+    end
     if here and allPage and ns.db.autoFloor and not unitState.targetStep then
         return DungeonRouteWindow.confirmedFloor(d) or allPage
     end
@@ -599,6 +747,10 @@ function DungeonRouteWindow.resolveCurrentPage(d)
 
         local p = unitState.targetStep and DungeonRouteWindow.resolvePageByKey(greenVal, (DungeonRouteWindow.stepGeo(d, unitState.targetStep)))
         if p then return p end
+
+        if savedPref == "all" and allPage and not (ns.db and ns.db.autoFloor) then
+            return allPage
+        end
 
         local fits = {}
         for _, priorityQueue in ipairs(greenVal.pages) do
@@ -613,6 +765,10 @@ function DungeonRouteWindow.resolveCurrentPage(d)
         end
         local lpVal = DungeonRouteWindow.learnedPage(d, greenVal, unitState.area)
         if lpVal then return lpVal end
+    end
+    if savedPref then
+        local prefPage = DungeonRouteWindow.resolvePageByKey(greenVal, savedPref)
+        if prefPage then return prefPage end
     end
     local index = ns.ResolveNextIncompleteStep(d)
     local want = index and DungeonRouteWindow.stepGeo(d, index)
@@ -635,12 +791,14 @@ function DungeonRouteWindow.pickerWidth(boxWidth)
 end
 function DungeonRouteWindow.fitPickerWidth(maxWidth)
     if not (picker and dropdown) then return end
-    local w = DungeonRouteWindow.pickerWidth(math.max(dropdown:GetWidth(), canvasFrame and canvasFrame:GetWidth() or 0))
+    local w = DungeonRouteWindow.pickerWidth(math.max(252, dropdown:GetWidth(), canvasFrame and canvasFrame:GetWidth() or 0))
     w = math.min(w, maxWidth or w)
     picker:SetWidth(w)
     local rowWidth = math.max(1, w - (picker.scrollable and 30 or 12))
     if picker.content then picker.content:SetWidth(rowWidth) end
     for _, buttonWidget in ipairs(picker.buttons or {}) do buttonWidget:SetWidth(rowWidth) end
+    for _, hdr in ipairs(picker.headers or {}) do hdr:SetWidth(rowWidth) end
+    if picker.layoutFilterBar then picker.layoutFilterBar(w - 12) end
     return w
 end
 
@@ -650,20 +808,25 @@ function DungeonRouteWindow.scrollPicker(offset)
     if picker.scrollBar then picker.scrollBar:SetValue(offset) end
 end
 
-function DungeonRouteWindow.layoutPicker(selected)
+function DungeonRouteWindow.layoutPicker(selectedY)
     local left, bottom, top = dropdown:GetLeft(), dropdown:GetBottom(), dropdown:GetTop()
     if not (left and bottom and top) then return end
 
-    local scale = UIParent:GetEffectiveScale() / dropdown:GetEffectiveScale()
+    local ddScale = dropdown:GetEffectiveScale()
+    local uiScale = UIParent:GetEffectiveScale()
+    if not (ddScale and ddScale > 0 and uiScale and uiScale > 0) then return end
+    local scale = uiScale / ddScale
     local screenW, screenH = UIParent:GetWidth() * scale, UIParent:GetHeight() * scale
-    local contentHeight = #picker.buttons * PICKER_ROW_H
-    local desired = contentHeight + 8
+    local barH = 26
+    local contentHeight = math.max(PICKER_ROW_H, picker.totalContentH or (#picker.buttons * PICKER_ROW_H))
+    local desired = contentHeight + barH + 8
     local below, above = bottom - PICKER_EDGE - PICKER_GAP, screenH - top - PICKER_EDGE - PICKER_GAP
     local opensUp = below < desired and above > below
-    local room = math.max(1, math.floor(opensUp and above or below))
-    local rows = math.max(1, math.floor((room - 8) / PICKER_ROW_H))
-    local height = math.min(desired, room, rows * PICKER_ROW_H + 8)
-    picker.maxOffset = math.max(0, contentHeight - math.max(1, height - 8))
+    local room = math.max(barH + PICKER_ROW_H + 8, math.floor(opensUp and above or below))
+    local scrollRoom = math.max(PICKER_ROW_H, room - barH - 8)
+    local rows = math.max(1, math.floor(scrollRoom / PICKER_ROW_H))
+    local height = math.min(desired, room, rows * PICKER_ROW_H + barH + 8)
+    picker.maxOffset = math.max(0, contentHeight - math.max(1, height - barH - 8))
     picker.scrollable = picker.maxOffset > 0
     local offset = picker.scroll:GetVerticalScroll()
 
@@ -674,15 +837,24 @@ function DungeonRouteWindow.layoutPicker(selected)
                     opensUp and PICKER_GAP or -PICKER_GAP)
     picker:SetHeight(height)
     picker.scroll:ClearAllPoints()
-    picker.scroll:SetPoint("TOPLEFT", 6, -4)
+    picker.scroll:SetPoint("TOPLEFT", 6, -(barH + 4))
     picker.scroll:SetPoint("BOTTOMRIGHT", picker.scrollable and -24 or -6, 4)
     if picker.scroll.UpdateScrollChildRect then picker.scroll:UpdateScrollChildRect() end
     if picker.scrollBar then
         picker.scrollBar:SetMinMaxValues(0, picker.maxOffset)
         picker.scrollBar:SetShown(picker.scrollable)
     end
-    if selected then offset = (selected - math.floor(height / (2 * PICKER_ROW_H))) * PICKER_ROW_H end
+    if selectedY then offset = selectedY - math.floor((height - barH - 8) * 0.5) end
     DungeonRouteWindow.scrollPicker(offset)
+end
+
+function DungeonRouteWindow.resolveDungeonCategory(d)
+    local rs = d and d.raidSize
+    if rs == 10 then return "10" end
+    if rs == 20 then return "20" end
+    if rs == 40 then return "40" end
+    if type(rs) == "number" and rs > 5 then return tostring(rs) end
+    return "5"
 end
 
 function DungeonRouteWindow.buildPicker()
@@ -690,9 +862,20 @@ function DungeonRouteWindow.buildPicker()
     DungeonRouteWindow.applyPanelBackdrop(picker, 0.97)
     picker:SetFrameStrata("FULLSCREEN_DIALOG")
     picker:SetFrameLevel(containerFrame:GetFrameLevel() + 40)
+    if picker.SetClampedToScreen then picker:SetClampedToScreen(true) end
     picker:SetPoint("TOPLEFT", dropdown, "BOTTOMLEFT", 0, -2)
-    picker:SetSize(268, PICKER_ROW_H + 8)
+    picker:SetSize(268, PICKER_ROW_H + 34)
     picker:EnableMouse(true)
+
+    local filterBar = CreateFrame("Frame", nil, picker)
+    filterBar:SetPoint("TOPLEFT", 6, -4)
+    filterBar:SetPoint("TOPRIGHT", -6, -4)
+    filterBar:SetHeight(20)
+    picker.filterBar = filterBar
+    picker.filterKey = "all"
+    picker.catButtons = {}
+    picker.headers = {}
+
     local scroll = CreateFrame("ScrollFrame", "BayzUI_DungeonGuidePickerScroll", picker, "UIPanelScrollFrameTemplate")
     local content = CreateFrame("Frame", nil, scroll)
     content:SetSize(256, math.max(1, #ns.Dungeons * PICKER_ROW_H))
@@ -707,6 +890,15 @@ function DungeonRouteWindow.buildPicker()
     scroll:EnableMouseWheel(true)
     scroll:SetScript("OnMouseWheel", wheel)
 
+    local catDefs = {
+        { key = "all", shortKey = "CAT_ALL",       fb = "All" },
+        { key = "5",   shortKey = "CAT_SHORT_5",   labelKey = "CAT_DUNGEON_5", fb = "5P",  hdrFb = "5-Player Dungeons", col = { 0.44, 0.86, 0.92 } },
+        { key = "10",  shortKey = "CAT_SHORT_10",  labelKey = "CAT_RAID_10",   fb = "10P", hdrFb = "10-Player Raids",   col = { 0.48, 0.72, 1.00 } },
+        { key = "20",  shortKey = "CAT_SHORT_20",  labelKey = "CAT_RAID_20",   fb = "20P", hdrFb = "20-Player Raids",   col = { 0.80, 0.56, 1.00 } },
+        { key = "40",  shortKey = "CAT_SHORT_40",  labelKey = "CAT_RAID_40",   fb = "40P", hdrFb = "40-Player Raids",   col = { 1.00, 0.72, 0.28 } },
+    }
+    picker.catDefs = catDefs
+
     picker.buttons = {}
     for entryKey, d in ipairs(ns.Dungeons) do
         local buttonWidget = CreateFrame("Button", nil, content)
@@ -716,32 +908,177 @@ function DungeonRouteWindow.buildPicker()
         buttonWidget:SetScript("OnMouseWheel", wheel)
         local hlVal = buttonWidget:CreateTexture(nil, "HIGHLIGHT"); hlVal:SetAllPoints(); hlVal:SetColorTexture(1, 1, 1, 0.1)
         buttonWidget.text = buttonWidget:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-        buttonWidget.text:SetPoint("LEFT", 4, 0)
+        buttonWidget.text:SetPoint("LEFT", 6, 0)
         buttonWidget.lv = buttonWidget:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
         buttonWidget.lv:SetPoint("RIGHT", -4, 0)
         buttonWidget.text:SetPoint("RIGHT", buttonWidget.lv, "LEFT", -6, 0)
         buttonWidget.text:SetJustifyH("LEFT")
         if buttonWidget.text.SetWordWrap then buttonWidget.text:SetWordWrap(false) end
         buttonWidget:SetScript("OnClick", function()
-            picker:Hide(); if floorList then floorList:Hide() end
+            DungeonRouteWindow.closeAllPopups()
             ns.SelectDungeon(d)
         end)
+        buttonWidget.dungeon = d
+        buttonWidget.catKey = DungeonRouteWindow.resolveDungeonCategory(d)
         picker.buttons[entryKey] = buttonWidget
     end
-    picker:SetScript("OnShow", function()
-        local selected = 1
-        for entryKey, d in ipairs(ns.Dungeons) do
-            local buttonWidget = picker.buttons[entryKey]
-            buttonWidget.text:SetText((d == unitState.current and "|cff55ff55> |r" or "") .. translationHelper(d.name))
-            buttonWidget.lv:SetText(d.levels or "")
-            if d == unitState.viewed then
-                selected = entryKey
-                buttonWidget.text:SetTextColor(1, 0.82, 0)
+
+    local function acquireHeader(idx)
+        local hdr = picker.headers[idx]
+        if hdr then return hdr end
+        hdr = CreateFrame("Frame", nil, content)
+        hdr:SetHeight(19)
+        hdr.bg = hdr:CreateTexture(nil, "BACKGROUND")
+        hdr.bg:SetAllPoints()
+        hdr.bg:SetColorTexture(0.11, 0.15, 0.20, 0.92)
+        hdr.bar = hdr:CreateTexture(nil, "ARTWORK")
+        hdr.bar:SetPoint("LEFT", 0, 0)
+        hdr.bar:SetSize(3, 15)
+        hdr.text = hdr:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+        hdr.text:SetPoint("LEFT", 7, 0)
+        hdr.text:SetPoint("RIGHT", -6, 0)
+        hdr.text:SetJustifyH("LEFT")
+        if hdr.text.SetWordWrap then hdr.text:SetWordWrap(false) end
+        picker.headers[idx] = hdr
+        return hdr
+    end
+
+    function picker.styleCatButton(cb)
+        if not cb then return end
+        local active = (picker.filterKey == cb.catKey)
+        if ns.UIKit and ns.UIKit.SetButtonStateColors then
+            if active then
+                ns.UIKit:SetButtonStateColors(cb, 0.18, 0.26, 0.33, 0.98, 0.35, 0.88, 0.84, 0.95)
             else
-                buttonWidget.text:SetTextColor(1, 1, 1)
+                ns.UIKit:SetButtonStateColors(cb, 0.09, 0.12, 0.16, 0.98, 0.20, 0.28, 0.34, 0.85)
+            end
+        else
+            if cb.SetBackdropColor then
+                cb:SetBackdropColor(active and 0.18 or 0.09, active and 0.26 or 0.12, active and 0.33 or 0.16, 0.98)
+            end
+            if cb.SetBackdropBorderColor then
+                if active then
+                    cb:SetBackdropBorderColor(0.35, 0.88, 0.84, 0.95)
+                else
+                    cb:SetBackdropBorderColor(0.20, 0.28, 0.34, 0.85)
+                end
             end
         end
-        DungeonRouteWindow.layoutPicker(selected)
+        if cb.label then
+            cb.label:SetText(L[cb.shortKey] or cb.fb)
+            if active then
+                cb.label:SetTextColor(0.42, 0.98, 0.92)
+            else
+                cb.label:SetTextColor(0.80, 0.85, 0.90)
+            end
+        end
+    end
+
+    function picker.layoutFilterBar(availW)
+        local n = #picker.catButtons
+        if n == 0 then return end
+        local gap = 3
+        local bw = math.max(36, math.floor((math.max(200, availW or 240) - gap * (n - 1)) / n))
+        for i, cb in ipairs(picker.catButtons) do
+            cb:ClearAllPoints()
+            cb:SetPoint("LEFT", filterBar, "LEFT", (i - 1) * (bw + gap), 0)
+            cb:SetSize(bw, 19)
+            picker.styleCatButton(cb)
+        end
+    end
+
+    function DungeonRouteWindow.refreshPickerList(resetScroll)
+        local activeFilter = picker.filterKey or "all"
+        local groups = {}
+        for _, cd in ipairs(catDefs) do
+            if cd.key ~= "all" then
+                groups[cd.key] = {}
+            end
+        end
+        for entryKey, d in ipairs(ns.Dungeons) do
+            local ck = DungeonRouteWindow.resolveDungeonCategory(d)
+            if not groups[ck] then groups[ck] = {} end
+            groups[ck][#groups[ck] + 1] = entryKey
+        end
+
+        for _, btn in ipairs(picker.buttons) do btn:Hide() end
+        for _, hdr in ipairs(picker.headers) do hdr:Hide() end
+
+        local y = 0
+        local hdrIdx = 0
+        local selectedY = nil
+        local rowW = math.max(180, (picker.content and picker.content:GetWidth()) or 240)
+        for _, cd in ipairs(catDefs) do
+            local ck = cd.key
+            if ck ~= "all" and (activeFilter == "all" or activeFilter == ck) then
+                local list = groups[ck]
+                if list and #list > 0 then
+                    hdrIdx = hdrIdx + 1
+                    local hdr = acquireHeader(hdrIdx)
+                    local col = cd.col or { 0.8, 0.85, 0.9 }
+                    hdr:ClearAllPoints()
+                    hdr:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
+                    hdr:SetWidth(rowW)
+                    hdr.bar:SetColorTexture(col[1], col[2], col[3], 0.95)
+                    local title = (L[cd.labelKey] or cd.hdrFb) .. (" (%d)"):format(#list)
+                    hdr.text:SetText(title)
+                    hdr.text:SetTextColor(col[1], col[2], col[3])
+                    hdr:Show()
+                    y = y + 20
+
+                    for _, entryKey in ipairs(list) do
+                        local d = ns.Dungeons[entryKey]
+                        local btn = picker.buttons[entryKey]
+                        btn:ClearAllPoints()
+                        btn:SetPoint("TOPLEFT", content, "TOPLEFT", 0, -y)
+                        btn:SetWidth(rowW)
+                        btn.text:SetText((d == unitState.current and "|cff55ff55> |r" or "") .. translationHelper(d.name))
+                        if d.raidSize then
+                            local shortTag = L["CAT_SHORT_" .. tostring(d.raidSize)] or (tostring(d.raidSize) .. "P")
+                            btn.lv:SetText(("%s · %s"):format(d.levels or "60", shortTag))
+                            btn.lv:SetTextColor(col[1], col[2], col[3])
+                        else
+                            btn.lv:SetText(d.levels or "")
+                            btn.lv:SetTextColor(0.86, 0.78, 0.45)
+                        end
+                        if d == unitState.viewed then
+                            selectedY = y
+                            btn.text:SetTextColor(1, 0.82, 0)
+                        else
+                            btn.text:SetTextColor(1, 1, 1)
+                        end
+                        btn:Show()
+                        y = y + PICKER_ROW_H
+                    end
+                    y = y + 2
+                end
+            end
+        end
+        picker.totalContentH = math.max(PICKER_ROW_H, y)
+        content:SetHeight(picker.totalContentH)
+        for _, cb in ipairs(picker.catButtons or {}) do
+            picker.styleCatButton(cb)
+        end
+        DungeonRouteWindow.layoutPicker(resetScroll and 0 or selectedY)
+    end
+
+    for i, cd in ipairs(catDefs) do
+        local cb = DungeonRouteWindow.createStyledButton(filterBar, L[cd.shortKey] or cd.fb, 42, nil, function()
+            picker.filterKey = cd.key
+            DungeonRouteWindow.refreshPickerList(true)
+        end)
+        cb.catKey = cd.key
+        cb.shortKey = cd.shortKey
+        cb.fb = cd.fb
+        cb:SetHeight(19)
+        cb:HookScript("OnLeave", function(self)
+            picker.styleCatButton(self)
+        end)
+        picker.catButtons[i] = cb
+    end
+
+    picker:SetScript("OnShow", function()
+        DungeonRouteWindow.refreshPickerList(false)
     end)
     pcall(picker.RegisterEvent, picker, "DISPLAY_SIZE_CHANGED")
     pcall(picker.RegisterEvent, picker, "UI_SCALE_CHANGED")
@@ -749,6 +1086,300 @@ function DungeonRouteWindow.buildPicker()
         if self:IsShown() then DungeonRouteWindow.layoutPicker() end
     end)
     picker:Hide()
+end
+
+DungeonRouteWindow.MEDALLION_TEX = {
+    bg       = "Interface\\AddOns\\BayzUI-DungeonGuide\\Media\\MedallionBg",
+    numBg    = "Interface\\AddOns\\BayzUI-DungeonGuide\\Media\\MedallionNumBg",
+    final    = "Interface\\AddOns\\BayzUI-DungeonGuide\\Media\\MedallionFinal",
+    boss     = "Interface\\AddOns\\BayzUI-DungeonGuide\\Media\\MedallionBoss",
+    optional = "Interface\\AddOns\\BayzUI-DungeonGuide\\Media\\MedallionOptional",
+    rare     = "Interface\\AddOns\\BayzUI-DungeonGuide\\Media\\MedallionRare",
+    npc      = "Interface\\AddOns\\BayzUI-DungeonGuide\\Media\\MedallionRare",
+    other    = "Interface\\AddOns\\BayzUI-DungeonGuide\\Media\\MedallionRare",
+}
+
+DungeonRouteWindow._npcDisplayCache = DungeonRouteWindow._npcDisplayCache or {}
+DungeonRouteWindow._probedNpcs = DungeonRouteWindow._probedNpcs or {}
+
+function DungeonRouteWindow.cacheStepDisplayID(npcID, did, step)
+    did = tonumber(did)
+    if not did or did <= 0 then return false end
+    if npcID and tonumber(npcID) then
+        DungeonRouteWindow._npcDisplayCache[tonumber(npcID)] = did
+        if ns and ns.db then
+            if type(ns.db.npcDisplayCache) ~= "table" then ns.db.npcDisplayCache = {} end
+            ns.db.npcDisplayCache[tonumber(npcID)] = did
+        end
+    end
+    if step and (type(step.model) ~= "number" or step.model <= 0) then
+        step.model = did
+        return true
+    end
+    return false
+end
+
+function DungeonRouteWindow.resolveStepDisplayID(step)
+    if not step then return nil end
+    if type(step.model) == "number" and step.model > 0 then
+        return step.model
+    elseif type(step.models) == "table" and step.models[1] then
+        local m1 = step.models[1]
+        if type(m1) == "number" and m1 > 0 then
+            return m1
+        elseif type(m1) == "table" and type(m1.id) == "number" and m1.id > 0 then
+            return m1.id
+        end
+    end
+    local dbCache = ns and ns.db and ns.db.npcDisplayCache
+    local memCache = DungeonRouteWindow._npcDisplayCache
+    local npcs = step.npc
+    if type(npcs) == "number" and npcs > 0 then
+        local did = (memCache and memCache[npcs]) or (dbCache and dbCache[npcs])
+        if type(did) == "number" and did > 0 then return did end
+    elseif type(npcs) == "table" then
+        for _, nid in ipairs(npcs) do
+            if type(nid) == "number" and nid > 0 then
+                local did = (memCache and memCache[nid]) or (dbCache and dbCache[nid])
+                if type(did) == "number" and did > 0 then return did end
+            end
+        end
+    end
+    return nil
+end
+
+function DungeonRouteWindow.probeMissingPortraits(d)
+    DungeonRouteWindow._probeGen = (DungeonRouteWindow._probeGen or 0) + 1
+    local myGen = DungeonRouteWindow._probeGen
+    if not d or not d.steps or not CreateFrame or not (C_Timer and C_Timer.After) then return end
+    if type(SetPortraitTextureFromCreatureDisplayID) ~= "function" then return end
+    local queue, seen = {}, {}
+    for _, step in ipairs(d.steps) do
+        if (step.kind == "boss" or step.kind == "rare") and not DungeonRouteWindow.resolveStepDisplayID(step) then
+            local npcs = type(step.npc) == "table" and step.npc or (type(step.npc) == "number" and { step.npc } or nil)
+            if npcs then
+                for _, nid in ipairs(npcs) do
+                    if type(nid) == "number" and nid > 0 and not seen[nid] and not DungeonRouteWindow._probedNpcs[nid] then
+                        seen[nid] = true
+                        queue[#queue + 1] = { nid = nid, step = step }
+                        break
+                    end
+                end
+            end
+        end
+    end
+    if #queue == 0 then
+        if DungeonRouteWindow._portraitProbe and DungeonRouteWindow._portraitProbe.Hide then
+            DungeonRouteWindow._portraitProbe:Hide()
+        end
+        return
+    end
+    local probe = DungeonRouteWindow._portraitProbe
+    if not probe then
+        local okP, pm = pcall(CreateFrame, "PlayerModel", nil, UIParent or containerFrame)
+        if not okP or not pm or not pm.SetCreature or not pm.GetDisplayInfo then return end
+        pm:SetSize(2, 2)
+        if pm.SetPoint then pm:SetPoint("BOTTOMLEFT", UIParent or containerFrame, "BOTTOMLEFT", -10, -10) end
+        if pm.SetAlpha then pm:SetAlpha(0) end
+        if pm.EnableMouse then pm:EnableMouse(false) end
+        probe = pm
+        DungeonRouteWindow._portraitProbe = probe
+    end
+    local idx = 1
+    local anyUpdated = false
+    local function stepProbe()
+        if DungeonRouteWindow._probeGen ~= myGen or unitState.viewed ~= d then
+            if probe.Hide then probe:Hide() end
+            return
+        end
+        local item = queue[idx]
+        if not item then
+            if probe.Hide then probe:Hide() end
+            if anyUpdated and unitState.viewed == d and ns.RefreshMap then ns.RefreshMap(true) end
+            return
+        end
+        DungeonRouteWindow._probedNpcs[item.nid] = true
+        if probe.Show then probe:Show() end
+        if probe.ClearModel then pcall(probe.ClearModel, probe) end
+        local okD0, prevDisp = pcall(probe.GetDisplayInfo, probe)
+        local okF0, prevFile = pcall(probe.GetModelFileID or function() end, probe)
+        prevDisp = okD0 and tonumber(prevDisp) or 0
+        prevFile = okF0 and tonumber(prevFile) or 0
+        local okS = pcall(probe.SetCreature, probe, item.nid)
+        if not okS then
+            idx = idx + 1; stepProbe(); return
+        end
+        local function checkLoaded(retries)
+            if DungeonRouteWindow._probeGen ~= myGen or unitState.viewed ~= d then
+                if probe.Hide then probe:Hide() end
+                return
+            end
+            local okD, did = pcall(probe.GetDisplayInfo, probe)
+            local okF, fid = pcall(probe.GetModelFileID or function() end, probe)
+            did = okD and tonumber(did) or 0
+            fid = okF and tonumber(fid) or 0
+            local changed = (did > 0 and did ~= prevDisp) or (did > 0 and fid > 0 and fid ~= prevFile)
+            if changed then
+                if DungeonRouteWindow.cacheStepDisplayID(item.nid, did, item.step) then
+                    anyUpdated = true
+                end
+                idx = idx + 1; stepProbe()
+            elseif retries > 0 then
+                C_Timer.After(0.55, function() checkLoaded(retries - 1) end)
+            else
+                idx = idx + 1; stepProbe()
+            end
+        end
+        C_Timer.After(0.25, function() checkLoaded(1) end)
+    end
+    stepProbe()
+end
+
+DungeonRouteWindow.TIER_COLORS = {
+    final    = { 1.00, 0.72, 0.14 },
+    optional = { 0.78, 0.56, 0.30 },
+    boss     = { 0.96, 0.80, 0.24 },
+    rare     = { 0.72, 0.84, 0.96 },
+    npc      = { 0.35, 0.78, 0.98 },
+    other    = { 0.82, 0.85, 0.90 },
+}
+
+function DungeonRouteWindow.resolveStepTier(d, index)
+    local tc = DungeonRouteWindow.TIER_COLORS
+    local step = d and d.steps and d.steps[index]
+    if not step then
+        return "other", nil, tc.other, 0.90
+    end
+    if d._finalBossIdx == nil then
+        local lastMain, bossCnt = nil, 0
+        for i, s in ipairs(d.steps or {}) do
+            if s.kind == "boss" then
+                bossCnt = bossCnt + 1
+                if not s.optional then lastMain = i end
+            end
+        end
+        d._finalBossIdx = lastMain or false
+        d._bossCount = bossCnt
+    end
+    local displayID = DungeonRouteWindow.resolveStepDisplayID(step)
+    if step.kind == "boss" then
+        if (d._finalBossIdx and index == d._finalBossIdx) or (d.raidSize and not step.optional and (d._bossCount or 0) == 1) then
+            return "final", displayID, tc.final, 1.54
+        elseif step.optional then
+            return "optional", displayID, tc.optional, 1.06
+        else
+            return "boss", displayID, tc.boss, 1.28
+        end
+    elseif step.kind == "rare" then
+        return "rare", displayID, tc.rare, 1.00
+    elseif step.kind == "npc" then
+        return "npc", displayID, tc.npc, 0.88
+    end
+    local cat = DungeonRouteWindow.resolveCategory(step)
+    return "other", displayID, CAT[cat] or tc.other, 0.86
+end
+
+function DungeonRouteWindow.applyPortraitToMarker(marker, d, index, step, baseSize, done, selected, optPortraitBase)
+    baseSize = baseSize or MAP_SKULL_SIZE
+    local tier, displayID, ringCol, sizeScale = DungeonRouteWindow.resolveStepTier(d, index)
+    local portraitBase = optPortraitBase or math.max(22, baseSize)
+    local portraitSize = math.max(16, math.floor(portraitBase * sizeScale + 0.5))
+    local fallbackSize = math.max(10, math.floor(baseSize * sizeScale + 0.5))
+    local mTex = DungeonRouteWindow.MEDALLION_TEX
+    local curBg = rawget(marker, "medallionBg")
+    local curPortrait = rawget(marker, "portrait")
+    local curFrame = rawget(marker, "medallionFrame")
+    local curRing = rawget(marker, "tierRing")
+    local canPortrait = (displayID ~= nil and type(SetPortraitTextureFromCreatureDisplayID) == "function")
+    if canPortrait then
+        if not curBg and marker.CreateTexture then
+            local bg = marker:CreateTexture(nil, "BORDER", nil, 1)
+            bg:SetPoint("CENTER", 0, 0)
+            bg:SetTexture(mTex.bg)
+            curBg = bg
+            marker.medallionBg = bg
+        end
+        if not curPortrait and marker.CreateTexture then
+            local p = marker:CreateTexture(nil, "ARTWORK", nil, 2)
+            p:SetPoint("CENTER", 0, 0)
+            if marker.CreateMaskTexture and p.AddMaskTexture then
+                local pm = marker:CreateMaskTexture()
+                pm:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+                pm:SetAllPoints(p)
+                p:AddMaskTexture(pm)
+                marker.portraitMask = pm
+            else
+                p:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+            end
+            curPortrait = p
+            marker.portrait = p
+        end
+        if not curFrame and marker.CreateTexture then
+            local fr = marker:CreateTexture(nil, "OVERLAY", nil, 1)
+            fr:SetPoint("CENTER", 0, 0)
+            curFrame = fr
+            marker.medallionFrame = fr
+        end
+        local ok = false
+        if curPortrait then
+            if rawget(marker, "_portraitModel") == displayID then
+                ok = true
+            else
+                ok = pcall(SetPortraitTextureFromCreatureDisplayID, curPortrait, displayID)
+                marker._portraitModel = ok and displayID or false
+            end
+        end
+        if ok then
+            marker:SetSize(portraitSize, portraitSize)
+            marker._isPortrait = true
+            local curBack = rawget(marker, "back")
+            if type(curBack) == "table" and curBack.Hide then curBack:Hide() end
+            if type(curRing) == "table" and curRing.Hide then curRing:Hide() end
+
+            local frameSz = math.floor(portraitSize * (tier == "final" and 1.10 or 1.06) + 0.5)
+            local innerFace = math.max(13, math.floor(frameSz * 0.87 + 0.5))
+            if curBg then
+                curBg:SetSize(innerFace, innerFace)
+                curBg:SetVertexColor(done and 0.72 or 1, done and 0.72 or 1, done and 0.72 or 1, 1)
+                curBg:Show()
+            end
+            curPortrait:SetSize(innerFace, innerFace)
+            if curPortrait.SetDesaturated then pcall(curPortrait.SetDesaturated, curPortrait, done and true or false) end
+            if done then
+                curPortrait:SetVertexColor(0.80, 0.80, 0.80, 1)
+                curPortrait:SetAlpha(0.78)
+            else
+                curPortrait:SetVertexColor(1, 1, 1, 1)
+                curPortrait:SetAlpha(step and step.optional and 0.92 or 1)
+            end
+            curPortrait:Show()
+            if curFrame then
+                curFrame:SetTexture(mTex[tier] or mTex.boss)
+                curFrame:SetSize(frameSz, frameSz)
+                if curFrame.SetDesaturated then pcall(curFrame.SetDesaturated, curFrame, done and true or false) end
+                if selected then
+                    curFrame:SetVertexColor(1.00, 0.96, 0.65, 1.0)
+                elseif done then
+                    curFrame:SetVertexColor(0.58, 0.76, 0.64, 0.94)
+                elseif tier == "npc" then
+                    curFrame:SetVertexColor(0.54, 0.86, 1.00, 1.0)
+                elseif tier == "rare" then
+                    curFrame:SetVertexColor(0.95, 0.98, 1.00, 1.0)
+                else
+                    curFrame:SetVertexColor(1.00, 1.00, 1.00, 1.0)
+                end
+                curFrame:Show()
+            end
+            return true, portraitSize, tier
+        end
+    end
+    marker._isPortrait = false
+    marker._portraitModel = false
+    if type(curBg) == "table" and curBg.Hide then curBg:Hide() end
+    if type(curPortrait) == "table" and curPortrait.Hide then curPortrait:Hide() end
+    if type(curFrame) == "table" and curFrame.Hide then curFrame:Hide() end
+    if type(curRing) == "table" and curRing.Hide then curRing:Hide() end
+    return false, fallbackSize, tier
 end
 
 function DungeonRouteWindow.resolveMarker(entryKey)
@@ -793,21 +1424,84 @@ function DungeonRouteWindow.resolveMarker(entryKey)
     matchRef.mark = matchRef:CreateTexture(nil, "ARTWORK", nil, 2)
     matchRef.mark:SetSize(MAP_MARK_SIZE, MAP_MARK_SIZE); matchRef.mark:SetPoint("CENTER", 0, 0)
     matchRef.mark:Hide()
+    matchRef.numBg = matchRef:CreateTexture(nil, "OVERLAY", nil, 4)
+    matchRef.numBg:SetTexture(DungeonRouteWindow.MEDALLION_TEX.numBg)
+    matchRef.numBg:SetSize(14, 14)
+    matchRef.numBg:SetPoint("CENTER", matchRef, "BOTTOMRIGHT", -1, 1)
+    matchRef.numBg:Hide()
     matchRef.num = matchRef:CreateFontString(nil, "OVERLAY", "GameFontNormal")
-    matchRef.num:SetPoint("CENTER", matchRef, "BOTTOMRIGHT", 2, -1)
-    do local face = matchRef.num:GetFont(); if face then matchRef.num:SetFont(face, 11, "OUTLINE") end end
-    matchRef.num:SetTextColor(1, 0.9, 0.35)
+    matchRef.num:SetPoint("CENTER", matchRef.numBg, "CENTER", 0, 0)
+    do local face = matchRef.num:GetFont(); if face then matchRef.num:SetFont(face, 10, "OUTLINE") end end
+    matchRef.num:SetTextColor(1, 0.94, 0.55)
     matchRef.num:Hide()
-    matchRef.questMark = matchRef:CreateTexture(nil, "OVERLAY", nil, 2)
-    matchRef.questMark:SetSize(7.5, 9); matchRef.questMark:SetPoint("CENTER", matchRef, "TOPRIGHT", 0, 0)
+    matchRef.questMark = matchRef:CreateTexture(nil, "OVERLAY", nil, 5)
+    matchRef.questMark:SetSize(9, 11); matchRef.questMark:SetPoint("CENTER", matchRef, "TOPRIGHT", 1, 1)
     matchRef.questMark:Hide()
-    matchRef.check = matchRef:CreateTexture(nil, "OVERLAY", nil, 3)
+    matchRef.checkBg = DungeonRouteWindow.applyCircularMask(matchRef, "OVERLAY", 13, 4)
+    matchRef.checkBg:ClearAllPoints()
+    matchRef.checkBg:SetPoint("CENTER", matchRef, "BOTTOMRIGHT", -1, 1)
+    matchRef.checkBg:SetVertexColor(0.05, 0.14, 0.08, 0.92)
+    matchRef.checkBg:Hide()
+    matchRef.check = matchRef:CreateTexture(nil, "OVERLAY", nil, 5)
     matchRef.check:SetTexture(CHECK)
-    matchRef.check:SetSize(6, 6)
-    matchRef.check:SetPoint("BOTTOMRIGHT", 2.5, -2)
+    matchRef.check:SetSize(11, 11)
+    matchRef.check:SetPoint("CENTER", matchRef.checkBg, "CENTER", 0, 0)
+    matchRef.doneX = matchRef:CreateTexture(nil, "OVERLAY", nil, 4)
+    matchRef.doneX:SetTexture("Interface\\RaidFrame\\ReadyCheck-NotReady")
+    matchRef.doneX:SetSize(12, 12)
+    matchRef.doneX:SetPoint("CENTER", 0, 0)
+    matchRef.doneX:SetVertexColor(1.0, 0.25, 0.22, 0.94)
+    matchRef.doneX:Hide()
+    matchRef._isPortrait = false
+    matchRef._savedLevel = false
+    matchRef._ax = false
+    matchRef._ay = false
     matchRef:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    matchRef:SetScript("OnEnter", function(self) DungeonRouteWindow.stepTooltip(self, unitState.viewed, self.index) end)
-    matchRef:SetScript("OnLeave", GameTooltip_Hide)
+    matchRef:SetScript("OnEnter", function(self)
+        if rawget(self, "_isPortrait") == true then
+            if self.SetScale then
+                pcall(self.SetScale, self, 1.18)
+                local ax, ay = rawget(self, "_ax"), rawget(self, "_ay")
+                if type(ax) == "number" and type(ay) == "number" then
+                    self:ClearAllPoints()
+                    self:SetPoint("CENTER", canvasFrame, "TOPLEFT", ax / 1.18, ay / 1.18)
+                end
+            end
+            local curLvl = self.GetFrameLevel and self:GetFrameLevel() or nil
+            if type(curLvl) == "number" and self.SetFrameLevel then
+                if type(rawget(self, "_savedLevel")) ~= "number" then self._savedLevel = curLvl end
+                self:SetFrameLevel(overlay:GetFrameLevel() + 18)
+            end
+        end
+        DungeonRouteWindow.stepTooltip(self, unitState.viewed, self.index)
+    end)
+    matchRef:SetScript("OnLeave", function(self)
+        if self.SetScale then
+            pcall(self.SetScale, self, 1.0)
+            local ax, ay = rawget(self, "_ax"), rawget(self, "_ay")
+            if type(ax) == "number" and type(ay) == "number" then
+                self:ClearAllPoints()
+                self:SetPoint("CENTER", canvasFrame, "TOPLEFT", ax, ay)
+            end
+        end
+        local savedLvl = rawget(self, "_savedLevel")
+        if type(savedLvl) == "number" and self.SetFrameLevel then
+            self:SetFrameLevel(savedLvl)
+            self._savedLevel = false
+        end
+        if GameTooltip_Hide then GameTooltip_Hide() end
+    end)
+    matchRef:SetScript("OnHide", function(self)
+        if self.SetScale then pcall(self.SetScale, self, 1.0) end
+        local savedLvl = rawget(self, "_savedLevel")
+        if type(savedLvl) == "number" and self.SetFrameLevel then
+            self:SetFrameLevel(savedLvl)
+            self._savedLevel = false
+        end
+        if GameTooltip and GameTooltip.GetOwner and GameTooltip:GetOwner() == self and GameTooltip_Hide then
+            GameTooltip_Hide()
+        end
+    end)
     matchRef:SetScript("OnClick", function(self, button) DungeonRouteWindow.stepClick(unitState.viewed, self.index, button) end)
     markers[entryKey] = matchRef
     return matchRef
@@ -988,23 +1682,27 @@ function DungeonRouteWindow.resolveRow(entryKey)
     rowEntry.bg = rowEntry:CreateTexture(nil, "BACKGROUND"); rowEntry.bg:SetAllPoints(); rowEntry.bg:SetColorTexture(1, 0.82, 0, 0.12)
     rowEntry.dot = DungeonRouteWindow.applyCircularMask(rowEntry, "ARTWORK", 8)
 
-    rowEntry.dot:ClearAllPoints(); rowEntry.dot:SetPoint("TOPLEFT", 4, -4)
+    rowEntry.dot:ClearAllPoints(); rowEntry.dot:SetPoint("CENTER", rowEntry, "TOPLEFT", 10, -10)
     rowEntry.mark = rowEntry:CreateTexture(nil, "ARTWORK", nil, 1)
-    rowEntry.mark:SetSize(14, 14); rowEntry.mark:SetPoint("TOPLEFT", 1, -1.5)
+    rowEntry.mark:SetSize(14, 14); rowEntry.mark:SetPoint("CENTER", rowEntry, "TOPLEFT", 10, -10)
     rowEntry.mark:Hide()
-    rowEntry.check = rowEntry:CreateTexture(nil, "OVERLAY")
-    rowEntry.check:SetTexture(CHECK); rowEntry.check:SetSize(14, 14); rowEntry.check:SetPoint("TOPLEFT", 1, -1)
+    rowEntry.check = rowEntry:CreateTexture(nil, "OVERLAY", nil, 2)
+    rowEntry.check:SetTexture(CHECK); rowEntry.check:SetSize(13, 13); rowEntry.check:SetPoint("CENTER", rowEntry, "TOPLEFT", 10, -10)
     rowEntry.num = rowEntry:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-    rowEntry.num:SetPoint("TOPLEFT", 14, -2); rowEntry.num:SetSize(18, 12); rowEntry.num:SetJustifyH("RIGHT")
+    rowEntry.num:SetPoint("LEFT", rowEntry, "TOPLEFT", 20, -10); rowEntry.num:SetSize(16, 14); rowEntry.num:SetJustifyH("RIGHT")
+    if rowEntry.num.SetJustifyV then rowEntry.num:SetJustifyV("MIDDLE") end
     rowEntry.kicon = rowEntry:CreateTexture(nil, "ARTWORK")
-    rowEntry.kicon:SetSize(13, 13); rowEntry.kicon:SetPoint("TOPLEFT", 20, -1.5)
+    rowEntry.kicon:SetSize(13, 13); rowEntry.kicon:SetPoint("CENTER", rowEntry, "TOPLEFT", 28, -10)
     rowEntry.tag = rowEntry:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall"); rowEntry.tag:SetTextColor(0.75, 0.82, 0.88)
-    rowEntry.tag:SetPoint("TOPRIGHT", -2, -2)
-    rowEntry.tag:SetHeight(12)
+    rowEntry.tag:SetPoint("RIGHT", rowEntry, "TOPRIGHT", -2, -10)
+    rowEntry.tag:SetHeight(14)
+    rowEntry.tag:SetJustifyH("RIGHT")
+    if rowEntry.tag.SetJustifyV then rowEntry.tag:SetJustifyV("MIDDLE") end
     if rowEntry.tag.SetWordWrap then rowEntry.tag:SetWordWrap(false) end
     rowEntry.name = rowEntry:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-    rowEntry.name:SetPoint("TOPLEFT", 37, -2)
+    rowEntry.name:SetPoint("LEFT", rowEntry, "TOPLEFT", 40, -10)
     rowEntry.name:SetJustifyH("LEFT")
+    if rowEntry.name.SetJustifyV then rowEntry.name:SetJustifyV("MIDDLE") end
     if rowEntry.name.SetWordWrap then rowEntry.name:SetWordWrap(true) end
     rowEntry:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     rowEntry:SetScript("OnEnter", function(self)
@@ -1066,6 +1764,33 @@ function DungeonRouteWindow.launchQuestInMapFinder(priorityQueue, npcName)
     if WorldMapFrame and not WorldMapFrame:IsShown() and not padOn and C_Map and C_Map.OpenWorldMap
         and not (InCombatLockdown and InCombatLockdown()) then
         pcall(C_Map.OpenWorldMap)
+    end
+    local mfApi = rawget(_G, "BayzUIMapFinderAPI")
+    if type(mfApi) == "table" then
+        local itemID = tonumber(priorityQueue.itemID or priorityQueue.item)
+        if itemID and itemID > 0 and type(mfApi.ShowItemSource) == "function" then
+            local ok, res = pcall(mfApi.ShowItemSource, itemID, qName)
+            if ok and res ~= false then return end
+        end
+        local mapID = tonumber(priorityQueue.mapID)
+        local px, py = tonumber(priorityQueue.x), tonumber(priorityQueue.y)
+        if mapID and px and py and type(mfApi.PlanSmartRoute) == "function" then
+            local ok, res = pcall(mfApi.PlanSmartRoute, mapID, px, py, qName)
+            if ok and res ~= false then return end
+        end
+        if type(mfApi.PointAtSpawn) == "function" and type(mfApi.EntityIndex) == "function" then
+            local okIdx, idx = pcall(mfApi.EntityIndex)
+            if okIdx and type(idx) == "table" then
+                local qEntry = priorityQueue.id and type(idx.quest) == "table" and idx.quest[tonumber(priorityQueue.id)] or nil
+                if not qEntry and priorityQueue.giverNpcID and type(idx.npc) == "table" then
+                    qEntry = idx.npc[tonumber(priorityQueue.giverNpcID)]
+                end
+                if qEntry then
+                    local okPt, pointed = pcall(mfApi.PointAtSpawn, qEntry, 1)
+                    if okPt and pointed == true then return end
+                end
+            end
+        end
     end
     if _G.SlashCmdList and type(_G.SlashCmdList.BAYZUIMAPFINDER) == "function" then
         local npc = npcName and translationHelper(npcName)
@@ -1443,7 +2168,7 @@ function DungeonRouteWindow.resolveQuestRow(entryKey)
     if not questModFrame and CreateFrame then
         questModFrame = CreateFrame("Frame")
         if questModFrame.RegisterEvent then
-            questModFrame:RegisterEvent("MODIFIER_STATE_CHANGED")
+            pcall(questModFrame.RegisterEvent, questModFrame, "MODIFIER_STATE_CHANGED")
             questModFrame:SetScript("OnEvent", function(_, _, key)
                 if (key == "LSHIFT" or key == "RSHIFT") and hoveredQuestRow and hoveredQuestRow.q and type(hoveredQuestRow.goal) ~= "table"
                     and (not hoveredQuestRow.IsShown or hoveredQuestRow:IsShown())
@@ -1638,45 +2363,64 @@ end
 
 function DungeonRouteWindow.layoutHeaderButtons(w, CW)
     local hb = DungeonRouteWindow.headerButtons
-    if not hb then return w - PAD end
-    local close, menuBtn, historyBtn, listBtn, cur = hb[1], hb[2], hb[3], hb[4], hb[5]
-    for _, btn in ipairs({ cur, listBtn, historyBtn, menuBtn }) do
-        if btn then DungeonRouteWindow.fitButtonWidthToLabel(btn) end
+    if not hb or #hb == 0 then return w - PAD end
+    local close = hb[1]
+    local btns = {}
+    for i = #hb, 2, -1 do
+        local btn = hb[i]
+        if btn then
+            DungeonRouteWindow.fitButtonWidthToLabel(btn)
+            btns[#btns + 1] = btn
+        end
     end
     if tabRoute then DungeonRouteWindow.fitButtonWidthToLabel(tabRoute) end
     if tabQuest then DungeonRouteWindow.fitButtonWidthToLabel(tabQuest) end
     if tabNotes then DungeonRouteWindow.fitButtonWidthToLabel(tabNotes) end
+    local closeW = (close and close:GetWidth()) or 22
     local listLeft = PAD + CW + PAD
-    local btns = { cur, listBtn, historyBtn, menuBtn }
-    if ns.db.showList then
+    if ns.db.showList and #btns > 0 then
         local need, sum = {}, 0
         for i, btn in ipairs(btns) do
-            need[i] = DungeonRouteWindow.fullTextWidth(btn:GetFontString(), 26)
+            need[i] = DungeonRouteWindow.fullTextWidth(btn:GetFontString(), 24)
             sum = sum + need[i]
         end
-        local budget = (w - PAD) - listLeft - (close:GetWidth() or 22) - 8
+        local budget = (w - PAD) - listLeft - closeW - (#btns * 2)
         local pad = 12
         while pad > 6 and sum + #btns * pad > budget do pad = pad - 1 end
         if sum + #btns * pad <= budget then
             local extra = math.floor((budget - (sum + #btns * pad)) / #btns)
-            cur:ClearAllPoints(); listBtn:ClearAllPoints(); historyBtn:ClearAllPoints(); menuBtn:ClearAllPoints()
-            cur:SetPoint("TOPLEFT", containerFrame, "TOPLEFT", listLeft, -4)
-            listBtn:SetPoint("LEFT", cur, "RIGHT", 2, 0)
-            historyBtn:SetPoint("LEFT", listBtn, "RIGHT", 2, 0)
-            menuBtn:SetPoint("LEFT", historyBtn, "RIGHT", 2, 0)
             for i, btn in ipairs(btns) do
-                btn:SetWidth(math.floor(need[i] + pad + math.max(0, extra)))
+                btn:ClearAllPoints()
+                if i == 1 then
+                    btn:SetPoint("TOPLEFT", containerFrame, "TOPLEFT", listLeft, -4)
+                else
+                    btn:SetPoint("LEFT", btns[i - 1], "RIGHT", 2, 0)
+                end
+                local bw = math.floor(need[i] + pad + math.max(0, extra))
+                btn:SetWidth(bw)
+                if ns.UIKit and ns.UIKit.FitFontString and btn.GetFontString then
+                    ns.UIKit:FitFontString(btn:GetFontString(), bw - 6, 1)
+                end
             end
             return listLeft
         end
     end
-    cur:ClearAllPoints(); listBtn:ClearAllPoints(); historyBtn:ClearAllPoints(); menuBtn:ClearAllPoints()
-    menuBtn:SetPoint("RIGHT", close, "LEFT", -2, 0)
-    historyBtn:SetPoint("RIGHT", menuBtn, "LEFT", -2, 0)
-    listBtn:SetPoint("RIGHT", historyBtn, "LEFT", -2, 0)
-    cur:SetPoint("RIGHT", listBtn, "LEFT", -6, 0)
-    local used = 12
-    for _, btn in ipairs(hb) do used = used + (btn:GetWidth() or 0) end
+    local prev = close
+    local used = closeW
+    for i = 2, #hb do
+        local btn = hb[i]
+        if btn then
+            btn:ClearAllPoints()
+            local gap = (i == #hb) and 4 or 2
+            if prev then
+                btn:SetPoint("RIGHT", prev, "LEFT", -gap, 0)
+            else
+                btn:SetPoint("TOPRIGHT", containerFrame, "TOPRIGHT", -PAD, -4)
+            end
+            used = used + gap + (btn:GetWidth() or 0)
+            prev = btn
+        end
+    end
     return w - PAD - used
 end
 
@@ -1714,6 +2458,7 @@ function DungeonRouteWindow.resizeTick()
     containerFrame:ClearAllPoints()
     containerFrame:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", resizing.left / s, resizing.top / s)
     ns.db.scale = s
+    if cardLayout and cardLayout:IsShown() and anchorCard then anchorCard() end
     if GameTooltip:IsOwned(resizeGrip) then gripTooltip(resizeGrip) end
 end
 
@@ -1722,8 +2467,7 @@ function DungeonRouteWindow.beginResize()
     local s = containerFrame:GetScale() or 1
     local left, top = containerFrame:GetLeft(), containerFrame:GetTop()
     if not (left and top) then return end
-    if picker then picker:Hide() end
-    if floorList then floorList:Hide() end
+    DungeonRouteWindow.closeAllPopups()
     resizing = { left = left * s, top = top * s }
     resizeGrip:SetScript("OnUpdate", DungeonRouteWindow.resizeTick)
 end
@@ -1777,24 +2521,31 @@ end
 function DungeonRouteWindow.layoutWindowRegions()
     local StyleService = ns.db.mapSize
     local d = unitState.viewed
-    local is3D = ns.Map3D and ns.Map3D.Active(d)
+    local isOfficial = ns.OfficialMapView and ns.OfficialMapView.Active and ns.OfficialMapView.Active(d) or false
+    local is3D = (not isOfficial) and ns.Map3D and ns.Map3D.Active(d) or false
     local entryValue = DungeonRouteWindow.viewOf(d and DungeonRouteWindow.resolveCurrentPage(d))
-    local CW = is3D and StyleService or math.floor(StyleService * entryValue[3] / entryValue[4] + 0.5)
+    local CW = (is3D or isOfficial) and StyleService or math.floor(StyleService * entryValue[3] / entryValue[4] + 0.5)
     local w = math.max(360, PAD + CW + PAD + (ns.db.showList and LISTW or 0))
 
-    local supportsAreas = not is3D or (ns.Map3D.HasRegions and ns.Map3D.HasRegions(d))
+    local supportsAreas = (not isOfficial) and (not is3D or (ns.Map3D.HasRegions and ns.Map3D.HasRegions(d)))
     local floors = supportsAreas and d and #(DungeonRouteWindow.resolveDungeonFloorGeometry(d).pages or {}) >= 2
     local floorRow, floorRoom, floorBox = false, 0, 0
     local headerLeft = DungeonRouteWindow.layoutHeaderButtons(w, CW)
     if dropdown and DungeonRouteWindow.headerButtons then
-        local room = headerLeft - 4 - PAD
-        local ddW = math.max(120, math.min(DD_W, room))
+        local rawRoom = headerLeft - 4 - PAD
+        local room = math.max(BOX_MIN_W, rawRoom)
+        local ddW = math.max(BOX_MIN_W, math.min(DD_W, room))
         if floors then
-
-            ddW = math.max(BOX_MIN_W, math.min(DD_W, math.floor((room - 4) / 2)))
-            floorBox = ddW
+            if rawRoom < 130 then
+                floorRow = true
+                floorBox = 0
+                floorRoom = math.max(120, w - PAD * 2)
+            else
+                ddW = math.max(BOX_MIN_W, math.min(DD_W, math.floor((room - 4) / 2)))
+                floorBox = ddW
+                floorRoom = math.max(0, room - ddW - 4)
+            end
             if titleStr then titleStr:SetText(DungeonRouteWindow.titleText(d)) end
-            floorRoom = math.max(0, room - ddW - 4)
         end
         dropdown:SetWidth(ddW)
     end
@@ -1819,7 +2570,7 @@ function DungeonRouteWindow.layoutWindowRegions()
 end
 
 local legendItems = {}
-local LEGEND_KEYS = { "entrance", "boss", "rare", "npc", "quest", "link", "path", "playerloc" }
+local LEGEND_KEYS = { "entrance", "boss", "rare", "npc", "quest", "link", "path" }
 
 function DungeonRouteWindow.hiddenMarks()
     local hidden = ns.db and ns.db.hiddenMarks
@@ -1832,7 +2583,7 @@ end
 
 function DungeonRouteWindow.markKindShown(key)
     if key == "path" then return not (ns.db and ns.db.showPath == false) end
-    if key == "playerloc" then return not (ns.db and ns.db.showPlayerLoc == false) end
+    if key == "playerloc" then return not (ns.db and (ns.db.showPlayerLoc == false or ns.db.indoorGps == false)) end
     return not DungeonRouteWindow.hiddenMarks()[key]
 end
 
@@ -1845,11 +2596,6 @@ function DungeonRouteWindow.syncLegend(d)
             local has = (not d) or (ns.RoutePaths and ns.RoutePaths[d.key]) and true or false
             it.dot:SetAlpha(has and (on and 1 or 0.35) or 0.25)
             it.fs:SetAlpha(has and (on and 1 or 0.45) or 0.35)
-        elseif it.key == "playerloc" then
-            local has = (not d) or (ns.LocationAnchors and ns.LocationAnchors[d.key]) and true or false
-            it.dot:SetAlpha(has and (on and 0.92 or 0.30) or 0.25)
-            if it.dotArrow then it.dotArrow:SetAlpha(has and (on and 1 or 0.35) or 0.25) end
-            it.fs:SetAlpha(has and (on and 1 or 0.45) or 0.35)
         else
             it.dot:SetAlpha(on and 1 or 0.35)
             it.fs:SetAlpha(on and 1 or 0.45)
@@ -1859,9 +2605,23 @@ end
 
 function DungeonRouteWindow.toggleMarkKind(key)
     if key == "path" then
-        if ns.db then ns.db.showPath = not (ns.db.showPath ~= false) end
+        if ns.db then
+            local nextOn = not (ns.db.showPath ~= false)
+            if ns.SetRouteMode then
+                ns.SetRouteMode(nextOn and (ns.db.routeMode == "boss" and "boss" or "all") or "off")
+            else
+                ns.db.showPath = nextOn
+            end
+        end
     elseif key == "playerloc" then
-        if ns.db then ns.db.showPlayerLoc = not (ns.db.showPlayerLoc ~= false) end
+        if ns.SetPlayerLocEnabled then
+            ns.SetPlayerLocEnabled(not DungeonRouteWindow.markKindShown("playerloc"))
+        elseif ns.db then
+            local nextOn = not (ns.db.showPlayerLoc ~= false and ns.db.indoorGps ~= false)
+            ns.db.showPlayerLoc = nextOn
+            ns.db.indoorGps = nextOn
+            if ns.IndoorGPS and ns.IndoorGPS.SyncActive then ns.IndoorGPS.SyncActive() end
+        end
     else
         local hidden = DungeonRouteWindow.hiddenMarks()
         hidden[key] = (not hidden[key]) or nil
@@ -1913,17 +2673,6 @@ function DungeonRouteWindow.buildLegend()
         if lookupKey == "path" then
             dot:SetSize(12, 3); dot:SetPoint("LEFT", 16, 0)
             dot:SetColorTexture(1, 0.84, 0.25, 1)
-        elseif lookupKey == "playerloc" then
-            dot:Hide()
-            dot = DungeonRouteWindow.applyCircularMask(it, "ARTWORK", 12)
-            dot:ClearAllPoints(); dot:SetPoint("LEFT", 16, 0)
-            dot:SetVertexColor(0.08, 0.92, 0.85, 0.92)
-            local arrow = it:CreateTexture(nil, "OVERLAY")
-            arrow:SetTexture("Interface\\Minimap\\MinimapArrow")
-            arrow:SetSize(11, 11)
-            arrow:SetPoint("CENTER", dot, "CENTER", 0, 0)
-            arrow:SetVertexColor(0.92, 1.0, 1.0, 1)
-            it.dotArrow = arrow
         else
             dot:SetSize(14, 14); dot:SetPoint("LEFT", 15, 0)
             local names = (lookupKey == "entrance" and DOOR_ATLAS) or (lookupKey == "link" and LINK_ATLAS) or { MARK_ATLAS[lookupKey] }
@@ -1952,8 +2701,6 @@ function DungeonRouteWindow.buildLegend()
                 if d and not (ns.RoutePaths and ns.RoutePaths[d.key]) then
                     GameTooltip:AddLine(L.NO_PATH, 0.65, 0.65, 0.65, true)
                 end
-            elseif self.key == "playerloc" then
-                GameTooltip:AddLine(L.TIP_OPT_PLAYER_LOC, 0.8, 0.8, 0.8, true)
             else
                 GameTooltip:AddLine(L.LEGEND_TOGGLE_TIP, 0.8, 0.8, 0.8, true)
             end
@@ -1980,7 +2727,7 @@ function DungeonRouteWindow.resolveDarkBackdrop(f, a)
     f:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
     f:SetBackdropColor(0.114, 0.157, 0.192, a or 0.92)
     f:SetBackdropBorderColor(0.204, 0.298, 0.357, 0.90)
-    if ns.Skin then ns.Skin.Button(f) end
+    if ns.Skin and type(f.IsEnabled) == "function" then ns.Skin.Button(f) end
 end
 
 local plotFloors
@@ -2004,9 +2751,9 @@ function buildFloorPicker()
     if floorBtn.text.SetWordWrap then floorBtn.text:SetWordWrap(false) end
     local hlVal = floorBtn:CreateTexture(nil, "HIGHLIGHT"); hlVal:SetAllPoints(); hlVal:SetColorTexture(1, 1, 1, 0.08)
     floorBtn:SetScript("OnClick", function()
-        if menu then menu:Hide() end
-        picker:Hide()
-        floorList:SetShown(not floorList:IsShown())
+        local willShow = not floorList:IsShown()
+        DungeonRouteWindow.closeAllPopups(willShow and floorList or nil)
+        floorList:SetShown(willShow)
     end)
     floorBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP"); GameTooltip:SetText(L.AREA_TIP:format(self.count or 0), 1, 1, 1, 1, true); GameTooltip:Show()
@@ -2020,7 +2767,11 @@ function buildFloorPicker()
     floorNext:EnableMouse(true)
     floorNext:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     DungeonRouteWindow.resolveDarkBackdrop(floorNext, 0.94)
-    if floorNext.SetBackdropBorderColor then floorNext:SetBackdropBorderColor(0.918, 0.514, 0.494, 0.85) end
+    if ns.UIKit and ns.UIKit.SetButtonStateColors then
+        ns.UIKit:SetButtonStateColors(floorNext, 0.114, 0.157, 0.192, 0.94, 0.918, 0.514, 0.494, 0.90)
+    elseif floorNext.SetBackdropBorderColor then
+        floorNext:SetBackdropBorderColor(0.918, 0.514, 0.494, 0.85)
+    end
     floorNext.text = floorNext:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
     floorNext.text:SetPoint("LEFT", 5, 0)
     floorNext.text:SetPoint("RIGHT", -5, 0)
@@ -2029,39 +2780,34 @@ function buildFloorPicker()
     local nhl = floorNext:CreateTexture(nil, "HIGHLIGHT"); nhl:SetAllPoints(); nhl:SetColorTexture(0.918, 0.514, 0.494, 0.14)
     floorNext:SetScript("OnClick", function(self)
         DungeonRouteWindow.selectFloor(unitState.viewed, self.key)
-        floorList:Hide(); ns.RefreshMap()
+        DungeonRouteWindow.closeAllPopups(); ns.RefreshMap()
     end)
     floorNext:SetScript("OnEnter", function(self)
+        if ns.UIKit and ns.UIKit.SetButtonStateColors then
+            ns.UIKit:SetButtonStateColors(self, 0.18, 0.23, 0.29, 1.00, 0.98, 0.62, 0.58, 1.00)
+        end
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:SetText(self.full or "", 1, 1, 1, 1, true)
         GameTooltip:AddLine(L.LINK_CLICK, 0.5, 0.8, 1)
         GameTooltip:Show()
     end)
-    floorNext:SetScript("OnLeave", GameTooltip_Hide)
+    floorNext:SetScript("OnLeave", function(self)
+        if ns.UIKit and ns.UIKit.SetButtonStateColors then
+            ns.UIKit:SetButtonStateColors(self, 0.114, 0.157, 0.192, 0.94, 0.918, 0.514, 0.494, 0.90)
+        end
+        if GameTooltip_Hide then GameTooltip_Hide() end
+    end)
 
     floorList = CreateFrame("Frame", nil, containerFrame, "BackdropTemplate")
     DungeonRouteWindow.applyPanelBackdrop(floorList, 0.97)
     floorList:SetFrameStrata("FULLSCREEN_DIALOG")
     floorList:SetFrameLevel(containerFrame:GetFrameLevel() + 40)
+    floorList:SetClampedToScreen(true)
     floorList:SetPoint("TOPLEFT", floorBtn, "BOTTOMLEFT", 0, -2)
     floorList:SetSize(220, 6 * 20 + 8)
     floorList:EnableMouse(true)
     for entryKey = 1, 6 do
-        local rowEntry = CreateFrame("Button", nil, floorList)
-        rowEntry:SetSize(208, 20)
-        rowEntry:SetPoint("TOPLEFT", 6, -4 - (entryKey - 1) * 20)
-        local rhl = rowEntry:CreateTexture(nil, "HIGHLIGHT"); rhl:SetAllPoints(); rhl:SetColorTexture(1, 1, 1, 0.1)
-        rowEntry.text = rowEntry:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
-        rowEntry.text:SetPoint("LEFT", 4, 0)
-        rowEntry.text:SetJustifyH("LEFT")
-        if rowEntry.text.SetWordWrap then rowEntry.text:SetWordWrap(false) end
-        rowEntry.tag = rowEntry:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall"); rowEntry.tag:SetTextColor(0.75, 0.82, 0.88)
-        rowEntry.tag:SetPoint("RIGHT", -4, 0)
-        rowEntry:SetScript("OnClick", function(self)
-            DungeonRouteWindow.selectFloor(unitState.viewed, self.key)
-            floorList:Hide(); ns.RefreshMap()
-        end)
-        floorRows[entryKey] = rowEntry
+        DungeonRouteWindow.resolveFloorRow(entryKey)
     end
     floorList:SetScript("OnShow", function()
         if unitState.viewed then plotFloors(unitState.viewed, DungeonRouteWindow.resolveCurrentPage(unitState.viewed)) end
@@ -2071,7 +2817,24 @@ function buildFloorPicker()
 end
 
 function DungeonRouteWindow.resolveFloorRow(entryKey)
-    return floorRows[entryKey]
+    local rowEntry = floorRows[entryKey]
+    if rowEntry or not floorList then return rowEntry end
+    rowEntry = CreateFrame("Button", nil, floorList)
+    rowEntry:SetSize(208, 20)
+    rowEntry:SetPoint("TOPLEFT", 6, -4 - (entryKey - 1) * 20)
+    local rhl = rowEntry:CreateTexture(nil, "HIGHLIGHT"); rhl:SetAllPoints(); rhl:SetColorTexture(1, 1, 1, 0.1)
+    rowEntry.text = rowEntry:CreateFontString(nil, "ARTWORK", "GameFontHighlight")
+    rowEntry.text:SetPoint("LEFT", 4, 0)
+    rowEntry.text:SetJustifyH("LEFT")
+    if rowEntry.text.SetWordWrap then rowEntry.text:SetWordWrap(false) end
+    rowEntry.tag = rowEntry:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall"); rowEntry.tag:SetTextColor(0.75, 0.82, 0.88)
+    rowEntry.tag:SetPoint("RIGHT", -4, 0)
+    rowEntry:SetScript("OnClick", function(self)
+        DungeonRouteWindow.selectFloor(unitState.viewed, self.key)
+        floorList:Hide(); ns.RefreshMap()
+    end)
+    floorRows[entryKey] = rowEntry
+    return rowEntry
 end
 
 function DungeonRouteWindow.resolveFloorInfo(d)
@@ -2093,8 +2856,9 @@ end
 
 plotFloors = function(d, page)
     local pages = DungeonRouteWindow.resolveDungeonFloorGeometry(d).pages or {}
+    local isOfficial = ns.OfficialMapView and ns.OfficialMapView.Active and ns.OfficialMapView.Active(d) or false
     local map3D = ns.Map3D
-    local hideAreas = map3D and map3D.Active(d) and not (map3D.HasRegions and map3D.HasRegions(d))
+    local hideAreas = isOfficial or (map3D and map3D.Active(d) and not (map3D.HasRegions and map3D.HasRegions(d)))
     if #pages < 2 or not page or hideAreas then
         floorNext.hasNext = false
         floorBtn:Hide(); floorNext:Hide(); floorList:Hide()
@@ -2182,7 +2946,7 @@ plotFloors = function(d, page)
             if p.key == nextPage then tag[#tag + 1] = "|cffea837e" .. L.AREA_NEXT .. "|r" end
             if left[p.key] then tag[#tag + 1] = L.AREA_LEFT:format(left[p.key]) end
             rowEntry.tag:SetText(table.concat(tag, " · "))
-            local need = DungeonRouteWindow.getSafeStringWidth(rowEntry.text, 150) + DungeonRouteWindow.getSafeStringWidth(rowEntry.tag, 0) + 32
+            local need = DungeonRouteWindow.fullTextWidth(rowEntry.text, 150) + DungeonRouteWindow.fullTextWidth(rowEntry.tag, 0) + 32
             if need > w then w = math.floor(need + 0.5) end
             rowEntry:Show()
         end
@@ -2199,6 +2963,13 @@ function ns.ResolveFloorEncounterWidgets() return floorBtn, floorNext, floorList
 
 function DungeonRouteWindow.createPrimaryWidget()
     containerFrame = CreateFrame("Frame", "BayzUI_DungeonGuideFrame", UIParent, "BackdropTemplate")
+    if type(UISpecialFrames) == "table" then
+        local hasSpecial = false
+        for _, fn in ipairs(UISpecialFrames) do
+            if fn == "BayzUI_DungeonGuideFrame" then hasSpecial = true; break end
+        end
+        if not hasSpecial then UISpecialFrames[#UISpecialFrames + 1] = "BayzUI_DungeonGuideFrame" end
+    end
 
     DungeonRouteWindow.applyPanelBackdrop(containerFrame)
     containerFrame:SetFrameStrata("MEDIUM")
@@ -2218,22 +2989,24 @@ function DungeonRouteWindow.createPrimaryWidget()
     if coordPos then containerFrame:SetPoint(coordPos[1], UIParent, coordPos[2], coordPos[3], coordPos[4]) else containerFrame:SetPoint("CENTER", 200, 40) end
 
     local close = DungeonRouteWindow.createStyledButton(containerFrame, "X", 22, nil, function() containerFrame:Hide() end)
+    DungeonRouteWindow.applyCloseButtonTone(close)
     close:SetPoint("TOPRIGHT", -PAD, -4)
     local menuBtn = DungeonRouteWindow.createStyledButton(containerFrame, L.BTN_MENU, 44, function() return L.BTN_MENU .. " (/bzdg config)" end, function()
-        if picker then picker:Hide() end
-        if floorList then floorList:Hide() end
+        DungeonRouteWindow.closeAllPopups()
         ns.ToggleConfig()
     end)
     menuBtn:SetPoint("RIGHT", close, "LEFT", -2, 0)
     local historyBtn = DungeonRouteWindow.createStyledButton(containerFrame, L.BTN_HISTORY or "결산", 42, function() return L.TIP_HISTORY or L.EARNINGS_HISTORY end, function()
-        if picker then picker:Hide() end
-        if floorList then floorList:Hide() end
+        DungeonRouteWindow.closeAllPopups()
         local h = _G.BayzUIDungeonEarningsHistory
         if h and h:IsShown() then h:Hide() elseif ns.ShowEarningsHistory then ns.ShowEarningsHistory() end
     end)
     historyBtn:SetPoint("RIGHT", menuBtn, "LEFT", -2, 0)
-    local lfgBtn = DungeonRouteWindow.createStyledButton(containerFrame, "LFG", 34, function()
-        local hasGF = type(rawget(_G, "BayzUI_GroupFinder")) == "table"
+    local lfgBtn = DungeonRouteWindow.createStyledButton(containerFrame, L.BTN_LFG or "LFG", 34, function()
+        if rawget(L, "TIP_LFG") then return L.TIP_LFG end
+        local gfApi = rawget(_G, "BayzUI_GroupFinderAPI")
+        local hasGF = (type(gfApi) == "table" and type(gfApi.OpenForDungeon) == "function")
+            or type(rawget(_G, "BayzUI_GroupFinder")) == "table"
         if ns.locale == "ko" or ns.locale == "koKR" then
             return hasGF and "이 던전의 파티 찾기 바로가기 (BayzUI 파티 찾기)"
                 or "이 던전의 파티 찾기 바로가기 (게임 기본 파티 찾기)"
@@ -2246,25 +3019,63 @@ function DungeonRouteWindow.createPrimaryWidget()
         end
     end)
     lfgBtn:SetPoint("RIGHT", historyBtn, "LEFT", -2, 0)
-    local listBtn = DungeonRouteWindow.createStyledButton(containerFrame, L.BTN_LIST, 40, nil, function() ns.db.showList = not ns.db.showList; DungeonRouteWindow.layoutWindowRegions(); ns.RefreshMap() end)
-    listBtn:SetPoint("RIGHT", lfgBtn, "LEFT", -2, 0)
+    tacticsBtn = DungeonRouteWindow.createStyledButton(containerFrame, rawget(L, "BTN_TACTICS_SHORT") or "Board", 36, function()
+        return rawget(L, "TIP_TACTICS_BTN") or "Open or close the Tactics Board"
+    end, function()
+        local rtv = ns.RaidTacticsView
+        if not (rtv and type(rtv.Toggle) == "function") then return end
+        local dCur = unitState.viewed or unitState.current
+        local idx = unitState.selected
+        local step = dCur and idx and dCur.steps and dCur.steps[idx] or nil
+        rtv.Toggle(dCur and dCur.key or nil, step and step.id or nil)
+    end)
+    tacticsBtn:SetPoint("RIGHT", lfgBtn, "LEFT", -2, 0)
+    entranceBtn = DungeonRouteWindow.createStyledButton(containerFrame, rawget(L, "BTN_ENTRANCE_SHORT") or "Entry", 36, function()
+        return rawget(L, "TIP_ENTRANCE_BTN") or "Start or stop entrance arrow for this dungeon"
+    end, function()
+        if ns.EntranceActive and ns.EntranceActive() then
+            if ns.StopEntrance then ns.StopEntrance() end
+        elseif ns.StartEntrance then
+            ns.StartEntrance(unitState.viewed or unitState.current)
+        end
+        if ns.RefreshMap then ns.RefreshMap(true) end
+        if ns.RefreshHUD then ns.RefreshHUD() end
+    end)
+    entranceBtn:SetPoint("RIGHT", tacticsBtn, "LEFT", -2, 0)
+    local listBtn = DungeonRouteWindow.createStyledButton(containerFrame, L.BTN_LIST, 40, function()
+        return rawget(L, "BTN_LIST_TIP") or L.BTN_LIST_TIP or "Show or hide the route list panel"
+    end, function()
+        ns.db.showList = not ns.db.showList
+        if ns.Skin and ns.Skin.Select then ns.Skin.Select(DungeonRouteWindow.listBtn, ns.db.showList and true or false) end
+        DungeonRouteWindow.layoutWindowRegions()
+        ns.RefreshMap()
+    end)
+    DungeonRouteWindow.listBtn = listBtn
+    if ns.Skin and ns.Skin.Select then ns.Skin.Select(listBtn, ns.db.showList and true or false) end
+    listBtn:SetPoint("RIGHT", entranceBtn, "LEFT", -2, 0)
 
     currentBtn = DungeonRouteWindow.createStyledButton(containerFrame, L.BTN_CURRENT, 64, function() return L.TIP_CURRENT end, function()
         if unitState.current then
-            unitState.viewed, unitState.selected, unitState.cardTrash, unitState.selectedQuest = unitState.current, nil, nil, nil
-            unitState.page, unitState.pageManual = nil, false
-            picker:Hide(); ns.RefreshMap()
+            if unitState.viewed == unitState.current and ns.CenterOnPlayer then
+                ns.CenterOnPlayer(true)
+            else
+                unitState.viewed, unitState.selected, unitState.cardTrash, unitState.selectedQuest = unitState.current, nil, nil, nil
+                unitState.page, unitState.pageManual = nil, false
+                DungeonRouteWindow.pendingAutoFloorPage, DungeonRouteWindow.pendingAutoFloorAt = nil, nil
+                DungeonRouteWindow.closeAllPopups()
+                if ns.CenterOnPlayer then ns.CenterOnPlayer(true) else ns.RefreshMap() end
+            end
         end
     end)
     currentBtn:SetPoint("RIGHT", listBtn, "LEFT", -6, 0)
-    ns.GetLocalizedEntryField(menuBtn, "BTN_MENU"); ns.GetLocalizedEntryField(historyBtn, "BTN_HISTORY"); ns.GetLocalizedEntryField(listBtn, "BTN_LIST"); ns.GetLocalizedEntryField(currentBtn, "BTN_CURRENT")
-    DungeonRouteWindow.shrinkFontStringToFit(menuBtn, 36, 68); DungeonRouteWindow.shrinkFontStringToFit(historyBtn, 36, 68); DungeonRouteWindow.shrinkFontStringToFit(listBtn, 34, 62); DungeonRouteWindow.shrinkFontStringToFit(currentBtn, 48, 92)
+    ns.GetLocalizedEntryField(menuBtn, "BTN_MENU"); ns.GetLocalizedEntryField(historyBtn, "BTN_HISTORY"); ns.GetLocalizedEntryField(lfgBtn, "BTN_LFG"); ns.GetLocalizedEntryField(tacticsBtn, "BTN_TACTICS_SHORT"); ns.GetLocalizedEntryField(entranceBtn, "BTN_ENTRANCE_SHORT"); ns.GetLocalizedEntryField(listBtn, "BTN_LIST"); ns.GetLocalizedEntryField(currentBtn, "BTN_CURRENT")
+    DungeonRouteWindow.shrinkFontStringToFit(menuBtn, 36, 68); DungeonRouteWindow.shrinkFontStringToFit(historyBtn, 36, 68); DungeonRouteWindow.shrinkFontStringToFit(lfgBtn, 28, 44); DungeonRouteWindow.shrinkFontStringToFit(tacticsBtn, 30, 52); DungeonRouteWindow.shrinkFontStringToFit(entranceBtn, 30, 52); DungeonRouteWindow.shrinkFontStringToFit(listBtn, 34, 62); DungeonRouteWindow.shrinkFontStringToFit(currentBtn, 48, 92)
 
     local titleBtn = CreateFrame("Button", nil, containerFrame, "BackdropTemplate")
     dropdown = titleBtn
     titleBtn:SetPoint("TOPLEFT", PAD, -4)
     titleBtn:SetSize(200, 20)
-    DungeonRouteWindow.headerButtons = { close, menuBtn, historyBtn, lfgBtn, listBtn, currentBtn }
+    DungeonRouteWindow.headerButtons = { close, menuBtn, historyBtn, lfgBtn, tacticsBtn, entranceBtn, listBtn, currentBtn }
     if titleBtn.SetBackdrop then
         titleBtn:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
         titleBtn:SetBackdropColor(0.114, 0.157, 0.192, 0.94)
@@ -2281,7 +3092,11 @@ function DungeonRouteWindow.createPrimaryWidget()
     titleStr:SetPoint("RIGHT", arrow, "LEFT", -4, 0)
     titleStr:SetJustifyH("LEFT")
     if titleStr.SetWordWrap then titleStr:SetWordWrap(false) end
-    titleBtn:SetScript("OnClick", function() if menu then menu:Hide() end; floorList:Hide(); picker:SetShown(not picker:IsShown()) end)
+    titleBtn:SetScript("OnClick", function()
+        local willShow = not picker:IsShown()
+        DungeonRouteWindow.closeAllPopups(willShow and picker or nil)
+        picker:SetShown(willShow)
+    end)
     titleBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP"); GameTooltip:SetText(L.PICK_DUNGEON, 1, 1, 1); GameTooltip:Show()
     end)
@@ -2325,17 +3140,25 @@ function DungeonRouteWindow.createPrimaryWidget()
     canvasFrame:RegisterForDrag("LeftButton")
     canvasFrame:SetScript("OnDragStart", function(self)
         if nav and nav.zoom > 1 and not unitState.edit then
-            local coordX, coordY = GetCursorPosition()
-            self.pan = {coordX, coordY, nav.x, nav.y, DungeonRouteWindow.calculateCanvasScale(), self:GetEffectiveScale()}
-            self:SetScript("OnUpdate", function(themeColor)
-                local cxVal, cyVal = GetCursorPosition(); local p = themeColor.pan
-                if not p or not nav then return end
-                if cxVal == p[7] and cyVal == p[8] then return end
-                p[7], p[8] = cxVal, cyVal
-                nav.x = p[3] - (cxVal-p[1])/p[6]/p[5]
-                nav.y = p[4] + (cyVal-p[2])/p[6]/p[5]
-                ns.RefreshMap(true)
-            end)
+            if ns.db and ns.db.followPlayer and ns.SetFollowPlayer then ns.SetFollowPlayer(false, true) end
+            local coordX, coordY = ns.UnwrapSafeValue(GetCursorPosition)
+            coordX, coordY = ns.CoerceSafeNumber(coordX), ns.CoerceSafeNumber(coordY)
+            local panSc = DungeonRouteWindow.calculateCanvasScale()
+            local panEs = ns.CoerceSafeNumber(ns.UnwrapSafeValue(self.GetEffectiveScale, self))
+            if coordX and coordY and panSc and panSc > 0 and panEs and panEs > 0 then
+                self.pan = {coordX, coordY, nav.x, nav.y, panSc, panEs}
+                self:SetScript("OnUpdate", function(themeColor)
+                    local cxVal, cyVal = ns.UnwrapSafeValue(GetCursorPosition)
+                    cxVal, cyVal = ns.CoerceSafeNumber(cxVal), ns.CoerceSafeNumber(cyVal)
+                    local p = themeColor.pan
+                    if not p or not nav or not cxVal or not cyVal or not p[5] or p[5] <= 0 or not p[6] or p[6] <= 0 then return end
+                    if cxVal == p[7] and cyVal == p[8] then return end
+                    p[7], p[8] = cxVal, cyVal
+                    nav.x = p[3] - (cxVal-p[1])/p[6]/p[5]
+                    nav.y = p[4] + (cyVal-p[2])/p[6]/p[5]
+                    ns.RefreshMap(true)
+                end)
+            end
         elseif not ns.db.locked then containerFrame:StartMoving() end
         self.dragged = true
     end)
@@ -2348,9 +3171,18 @@ function DungeonRouteWindow.createPrimaryWidget()
         if self.dragged then return end
         if unitState.edit then ns.HandleRouteCanvasEditClick(button) else DungeonRouteWindow.pathClick(button) end
     end)
-    canvasFrame:SetScript("OnHide", function(self) self:SetScript("OnUpdate", nil); self.pan=nil end)
+    canvasFrame:SetScript("OnHide", function(self)
+        self:SetScript("OnUpdate", nil)
+        self.pan = nil
+        if self.pathHover then
+            self.pathHover.elapsed = 0
+            self.pathHover:Hide()
+        end
+        DungeonRouteWindow.pathHoverEnd()
+    end)
 
     local pathHover = CreateFrame("Frame", nil, canvasFrame)
+    canvasFrame.pathHover = pathHover
     pathHover.elapsed = 0
     pathHover:SetScript("OnUpdate", function(self, elapsed)
         self.elapsed = self.elapsed + elapsed
@@ -2360,14 +3192,469 @@ function DungeonRouteWindow.createPrimaryWidget()
     end)
     pathHover:Hide()
     canvasFrame:HookScript("OnEnter", function() pathHover:Show() end)
-    canvasFrame:HookScript("OnLeave", function() pathHover:Hide(); DungeonRouteWindow.pathHoverEnd() end)
+    canvasFrame:HookScript("OnLeave", function() pathHover.elapsed = 0; pathHover:Hide(); DungeonRouteWindow.pathHoverEnd() end)
     zoomReset = DungeonRouteWindow.createStyledButton(canvasFrame, L.MAP_FIT, 46, L.MAP_ZOOM_TIP, function()
         if nav then nav.zoom=1; ns.RefreshMap(true) end
     end)
     zoomReset:SetHeight(16)
     zoomReset:SetFrameLevel(overlay:GetFrameLevel() + 6)
     zoomReset:SetPoint("TOPRIGHT", canvasFrame, "TOPRIGHT", -5, -5)
+    function DungeonRouteWindow.resolveGpsSensorState()
+        if ns.db and (ns.db.showPlayerLoc == false or ns.db.indoorGps == false) then
+            return "off", 0.50, 0.56, 0.62, nil
+        end
+        local gps = ns.IndoorGPS
+        local st = gps and gps.GetStatus and gps.GetStatus() or nil
+        if not st then
+            return "searching", 0.58, 0.72, 0.86, nil
+        end
+        if st.apiBlocked then
+            return "blocked", 0.94, 0.45, 0.36, st
+        end
+        if st.locked then
+            if st.mode == "clamped2d" then
+                return "clamp_lock", 0.36, 0.80, 1.00, st
+            end
+            return "locked", 0.24, 0.92, 0.62, st
+        end
+        if st.active and st.lastClamped and (st.obsCount or 0) == 0 then
+            return "clamped", 1.00, 0.74, 0.24, st
+        end
+        if st.yielded then
+            return "yielded", 0.58, 0.72, 0.86, st
+        end
+        return "searching", 0.58, 0.72, 0.86, st
+    end
+
+    function DungeonRouteWindow.setGpsMode(mode)
+        if not ns.db then return end
+        if mode == "off" then
+            if ns.SetPlayerLocEnabled then
+                ns.SetPlayerLocEnabled(false)
+            else
+                ns.db.showPlayerLoc = false
+                ns.db.indoorGps = false
+                ns.db.followPlayer = false
+                if ns.IndoorGPS and ns.IndoorGPS.Deactivate then ns.IndoorGPS.Deactivate(false) end
+            end
+        elseif mode == "follow" then
+            if ns.SetPlayerLocEnabled then
+                ns.SetPlayerLocEnabled(true)
+            else
+                ns.db.showPlayerLoc = true
+                ns.db.indoorGps = true
+            end
+            if ns.SetFollowPlayer then
+                ns.SetFollowPlayer(true)
+            else
+                ns.db.followPlayer = true
+            end
+        else
+            if ns.SetPlayerLocEnabled then
+                ns.SetPlayerLocEnabled(true)
+            else
+                ns.db.showPlayerLoc = true
+                ns.db.indoorGps = true
+            end
+            if ns.SetFollowPlayer then
+                ns.SetFollowPlayer(false, true)
+            else
+                ns.db.followPlayer = false
+            end
+        end
+        if DungeonRouteWindow.findMeMenu then DungeonRouteWindow.findMeMenu:Hide() end
+        local cfg = ns.GetConfigFrame and ns.GetConfigFrame()
+        if cfg and cfg:IsShown() and cfg.RefreshCfg then cfg.RefreshCfg() end
+        if DungeonRouteWindow.syncFindMeButton then DungeonRouteWindow.syncFindMeButton() end
+        if ns.RefreshMap then ns.RefreshMap(true) end
+        if ns.RefreshFieldMap then ns.RefreshFieldMap() end
+        if ns.RefreshHUD then ns.RefreshHUD() end
+    end
+
+    findMeBtn = DungeonRouteWindow.createStyledButton(canvasFrame, L.BTN_FIND_ME or "Find Me", 60, nil, function(_, button)
+        local gpsOn = not (ns.db and (ns.db.showPlayerLoc == false or ns.db.indoorGps == false))
+        if button == "RightButton" then
+            DungeonRouteWindow.setGpsMode(gpsOn and "off" or "manual")
+            return
+        end
+        -- 3-state left-click cycle: 내 위치 -> 추적 중 -> GPS 끔 -> 내 위치
+        if not gpsOn then
+            DungeonRouteWindow.setGpsMode("manual")
+        elseif ns.db and ns.db.followPlayer == true then
+            DungeonRouteWindow.setGpsMode("off")
+        else
+            DungeonRouteWindow.setGpsMode("follow")
+        end
+    end)
+    if findMeBtn.RegisterForClicks then findMeBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp") end
+    findMeBtn:SetHeight(16)
+    findMeBtn:SetFrameLevel(canvasFrame:GetFrameLevel() + 34)
+    findMeBtn:SetPoint("TOPLEFT", canvasFrame, "TOPLEFT", 5, -5)
+    local statusDot = DungeonRouteWindow.applyCircularMask(findMeBtn, "OVERLAY", 6, 2)
+    if statusDot.ClearAllPoints then statusDot:ClearAllPoints() end
+    statusDot:SetPoint("LEFT", findMeBtn, "LEFT", 5, 0)
+    if statusDot.SetVertexColor then statusDot:SetVertexColor(0.58, 0.72, 0.86, 1.0) end
+    findMeBtn.statusDot = statusDot
+    if findMeBtn.label then
+        if findMeBtn.label.ClearAllPoints then findMeBtn.label:ClearAllPoints() end
+        findMeBtn.label:SetPoint("CENTER", 4, 0)
+    end
+    findMeBtn:SetScript("OnMouseDown", function()
+        if findMeBtn.label then findMeBtn.label:SetPoint("CENTER", 5, -1) end
+    end)
+    findMeBtn:SetScript("OnMouseUp", function()
+        if findMeBtn.label then findMeBtn.label:SetPoint("CENTER", 4, 0) end
+    end)
+    findMeBtn:Hide()
+    DungeonRouteWindow.getFindMeButton = function() return findMeBtn end
+
+    -- Attached mode-picker chevron (▾) & 3-mode dropdown: 내 위치 / 추적 중 / GPS 끔
+    local fmMenu = CreateFrame("Frame", nil, containerFrame, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    DungeonRouteWindow.applyPanelBackdrop(fmMenu, 0.97)
+    fmMenu:SetFrameStrata("FULLSCREEN_DIALOG")
+    fmMenu:SetFrameLevel(containerFrame:GetFrameLevel() + 45)
+    if fmMenu.SetClampedToScreen then fmMenu:SetClampedToScreen(true) end
+    fmMenu:SetSize(112, 66)
+    fmMenu:EnableMouse(true)
+    fmMenu:Hide()
+    fmMenu.rows = {}
+    local fmModes = {
+        { key = "manual", labelKey = "BTN_FIND_ME",   fb = "Find Me",   dot = { 0.24, 0.92, 0.62 } },
+        { key = "follow", labelKey = "BTN_FOLLOW_ON", fb = "Following", dot = { 0.35, 0.98, 0.90 } },
+        { key = "off",    labelKey = "BTN_GPS_OFF",   fb = "GPS Off",   dot = { 0.52, 0.58, 0.64 } },
+    }
+    for i, md in ipairs(fmModes) do
+        local row = CreateFrame("Button", nil, fmMenu)
+        row:SetPoint("TOPLEFT", 4, -4 - (i - 1) * 20)
+        row:SetPoint("TOPRIGHT", -4, -4 - (i - 1) * 20)
+        row:SetHeight(19)
+        local hl = row:CreateTexture(nil, "HIGHLIGHT")
+        hl:SetAllPoints()
+        hl:SetColorTexture(1, 1, 1, 0.10)
+        row.dot = DungeonRouteWindow.applyCircularMask(row, "OVERLAY", 5, 2)
+        if row.dot.ClearAllPoints then row.dot:ClearAllPoints() end
+        row.dot:SetPoint("LEFT", 4, 0)
+        row.dot:SetVertexColor(md.dot[1], md.dot[2], md.dot[3], 1)
+        row.text = row:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+        row.text:SetPoint("LEFT", 14, 0)
+        row.text:SetPoint("RIGHT", -4, 0)
+        row.text:SetJustifyH("LEFT")
+        row.modeKey = md.key
+        row.labelKey = md.labelKey
+        row.fb = md.fb
+        row:SetScript("OnClick", function()
+            DungeonRouteWindow.setGpsMode(md.key)
+        end)
+        fmMenu.rows[i] = row
+    end
+    fmMenu:SetScript("OnShow", function(self)
+        local gpsOn = not (ns.db and (ns.db.showPlayerLoc == false or ns.db.indoorGps == false))
+        local curMode = (not gpsOn) and "off" or ((ns.db and ns.db.followPlayer == true) and "follow" or "manual")
+        local maxW = 92
+        for _, row in ipairs(self.rows) do
+            local active = (row.modeKey == curMode)
+            local lbl = (L and L[row.labelKey]) or row.fb
+            row.text:SetText((active and "|cff55f0e0> |r" or "  ") .. lbl)
+            if active then
+                row.text:SetTextColor(0.35, 0.98, 0.90)
+            elseif row.modeKey == "off" then
+                row.text:SetTextColor(0.70, 0.75, 0.80)
+            else
+                row.text:SetTextColor(0.92, 0.95, 0.98)
+            end
+            local rw = (DungeonRouteWindow.getSafeStringWidth and DungeonRouteWindow.getSafeStringWidth(row.text, 64)) or (#lbl * 7)
+            if rw + 28 > maxW then maxW = rw + 28 end
+        end
+        self:SetWidth(math.min(180, math.ceil(maxW)))
+        self:ClearAllPoints()
+        self:SetPoint("TOPLEFT", findMeBtn, "BOTTOMLEFT", 0, -2)
+    end)
+    DungeonRouteWindow.findMeMenu = fmMenu
+    DungeonRouteWindow.getFindMeMenu = function() return fmMenu end
+
+    local fmDropBtn = DungeonRouteWindow.createStyledButton(canvasFrame, "", 16, function()
+        return (L and L.GPS_HINT_TOGGLE) or "Left-click: toggle follow · Right-click/menu: GPS on/off"
+    end, function()
+        local willShow = not fmMenu:IsShown()
+        DungeonRouteWindow.closeAllPopups(willShow and fmMenu or nil)
+        fmMenu:SetShown(willShow)
+    end)
+    fmDropBtn:SetHeight(16)
+    fmDropBtn:SetFrameLevel(canvasFrame:GetFrameLevel() + 34)
+    fmDropBtn:SetPoint("LEFT", findMeBtn, "RIGHT", -1, 0)
+    local fmArrow = fmDropBtn:CreateTexture(nil, "ARTWORK")
+    fmArrow:SetTexture("Interface\\Buttons\\Arrow-Down-Up")
+    fmArrow:SetSize(12, 12)
+    fmArrow:SetPoint("CENTER", 0, -2)
+    fmDropBtn.arrow = fmArrow
+    fmDropBtn:HookScript("OnLeave", function()
+        if DungeonRouteWindow.syncFindMeSensorDot then DungeonRouteWindow.syncFindMeSensorDot(true) end
+    end)
+    fmDropBtn:Hide()
+    DungeonRouteWindow.findMeMenuBtn = fmDropBtn
+    DungeonRouteWindow.getFindMeMenuButton = function() return fmDropBtn end
+
+    DungeonRouteWindow.syncFindMeSensorDot = function(force)
+        if not (findMeBtn and (force or findMeBtn:IsShown())) then return end
+        local gpsOn = not (ns.db and (ns.db.showPlayerLoc == false or ns.db.indoorGps == false))
+        local on = gpsOn and ns.db and ns.db.followPlayer == true
+        local kind, dr, dg, db = DungeonRouteWindow.resolveGpsSensorState()
+        if not force and findMeBtn._sensorKind == kind and findMeBtn._followOn == on then
+            return
+        end
+        findMeBtn._sensorKind = kind
+        findMeBtn._followOn = on
+        if findMeBtn.statusDot and findMeBtn.statusDot.SetVertexColor then
+            findMeBtn.statusDot:SetVertexColor(dr, dg, db, 1.0)
+        end
+        local bgR, bgG, bgB, bgA = 0.114, 0.157, 0.192, 0.96
+        local bdR, bdG, bdB, bdA = 0.204, 0.298, 0.357, 0.90
+        if kind == "off" then
+            bgR, bgG, bgB, bgA = 0.080, 0.100, 0.128, 0.92
+            bdR, bdG, bdB, bdA = 0.24, 0.28, 0.32, 0.85
+        elseif on then
+            bgR, bgG, bgB, bgA = 0.090, 0.205, 0.230, 0.98
+            bdR, bdG, bdB, bdA = dr, dg, db, 0.98
+        elseif kind == "locked" or kind == "clamp_lock" or kind == "clamped" or kind == "blocked" then
+            bdR, bdG, bdB, bdA = dr * 0.72 + 0.08, dg * 0.72 + 0.08, db * 0.72 + 0.08, 0.92
+        end
+        local hovered = findMeBtn.IsMouseOver and findMeBtn:IsMouseOver()
+        if force or not hovered then
+            if ns.UIKit and ns.UIKit.SetButtonStateColors then
+                ns.UIKit:SetButtonStateColors(findMeBtn, bgR, bgG, bgB, bgA, bdR, bdG, bdB, bdA)
+            else
+                if findMeBtn.SetBackdropColor then findMeBtn:SetBackdropColor(bgR, bgG, bgB, bgA) end
+                if findMeBtn.SetBackdropBorderColor then findMeBtn:SetBackdropBorderColor(bdR, bdG, bdB, bdA) end
+            end
+        end
+        if fmDropBtn then
+            local dropHover = fmDropBtn.IsMouseOver and fmDropBtn:IsMouseOver()
+            if force or not dropHover then
+                local dBdR, dBdG, dBdB, dBdA = 0.204, 0.298, 0.357, 0.90
+                if kind == "off" then
+                    dBdR, dBdG, dBdB, dBdA = 0.24, 0.28, 0.32, 0.85
+                elseif on then
+                    dBdR, dBdG, dBdB, dBdA = dr, dg, db, 0.98
+                end
+                if ns.UIKit and ns.UIKit.SetButtonStateColors then
+                    ns.UIKit:SetButtonStateColors(fmDropBtn, bgR, bgG, bgB, bgA, dBdR, dBdG, dBdB, dBdA)
+                else
+                    if fmDropBtn.SetBackdropColor then fmDropBtn:SetBackdropColor(bgR, bgG, bgB, bgA) end
+                    if fmDropBtn.SetBackdropBorderColor then fmDropBtn:SetBackdropBorderColor(dBdR, dBdG, dBdB, dBdA) end
+                end
+            end
+        end
+    end
+    DungeonRouteWindow.syncFindMeButton = function()
+        if not findMeBtn then return end
+        local gpsOn = not (ns.db and (ns.db.showPlayerLoc == false or ns.db.indoorGps == false))
+        local on = gpsOn and ns.db and ns.db.followPlayer == true
+        local lbl
+        if not gpsOn then
+            lbl = (L and L.BTN_GPS_OFF) or "GPS Off"
+        elseif on then
+            lbl = (L and L.BTN_FOLLOW_ON) or "Following"
+        else
+            lbl = (L and L.BTN_FIND_ME) or "Find Me"
+        end
+        if findMeBtn.label then findMeBtn.label:SetText(lbl) end
+        if findMeBtn.label and ns.UIKit and ns.UIKit.FitFontString then
+            ns.UIKit:FitFontString(findMeBtn.label, 200, 1)
+        end
+        local fw = (findMeBtn.label and DungeonRouteWindow.getSafeStringWidth and DungeonRouteWindow.getSafeStringWidth(findMeBtn.label, 42)) or (#lbl * 6)
+        local btnW = math.max(58, math.min(104, math.ceil(fw) + 22))
+        findMeBtn:SetWidth(btnW)
+        if findMeBtn.label and ns.UIKit and ns.UIKit.FitFontString then
+            ns.UIKit:FitFontString(findMeBtn.label, btnW - 20, 1)
+        end
+        if findMeBtn.label and findMeBtn.label.SetTextColor then
+            if not gpsOn then
+                findMeBtn.label:SetTextColor(0.60, 0.66, 0.72)
+            elseif on then
+                findMeBtn.label:SetTextColor(0.35, 0.98, 0.90)
+            else
+                findMeBtn.label:SetTextColor(0.86, 0.90, 0.95)
+            end
+        end
+        DungeonRouteWindow.syncFindMeSensorDot(true)
+    end
+    findMeBtn:SetScript("OnEnter", function(self)
+        if ns.UIKit and ns.UIKit.SetButtonStateColors then
+            ns.UIKit:SetButtonStateColors(self, 0.18, 0.23, 0.29, 1.00, 0.918, 0.514, 0.494, 1.00)
+        elseif self.SetBackdropColor then
+            self:SetBackdropColor(0.18, 0.23, 0.29, 1.00)
+            if self.SetBackdropBorderColor then self:SetBackdropBorderColor(0.918, 0.514, 0.494, 1.00) end
+        end
+        if not GameTooltip then return end
+        GameTooltip:SetOwner(self, "ANCHOR_TOP")
+        local baseTip = L.TIP_FOLLOW_PLAYER or L.TIP_FIND_ME or "Center map on your current location and toggle auto-follow"
+        GameTooltip:SetText(baseTip, 1, 1, 1, 1, true)
+        local kind, dr, dg, db, st = DungeonRouteWindow.resolveGpsSensorState()
+        local d = unitState and unitState.current
+        local gpsEst = d and ns.IndoorGPS and ns.IndoorGPS.GetEstimate and ns.IndoorGPS.GetEstimate(d)
+        local acc = (gpsEst and gpsEst.radiusYd) or (st and (st.sigmaXY or st.kfStdXY or st.rmsErr))
+        local accTag = (st and st.locked and acc and acc > 0) and (" (±%dm)"):format(math.max(1, math.floor(acc + 0.5))) or ""
+        local stateLine
+        if kind == "off" then
+            stateLine = L.GPS_STATE_OFF or "GPS disabled"
+        elseif kind == "blocked" then
+            stateLine = L.PLAYER_LOC_GPS_BLOCKED or "Client GPS restricted — running in basic sensor mode"
+        elseif kind == "locked" then
+            local raw = L.GPS_STATE_LOCKED
+            if type(raw) == "string" and raw:find("%", 1, true) then
+                local ok, fmt = pcall(string.format, raw, tostring((st and st.mode) or "gps3d"), (st and st.anchorsUsed) or 0, acc or (st and st.rmsErr) or 0)
+                stateLine = (ok and fmt) or ("3D GPS 잠금" .. accTag)
+                if accTag ~= "" and not stateLine:find("±", 1, true) then
+                    stateLine = stateLine .. accTag
+                end
+            else
+                stateLine = (raw or "3D GPS 잠금") .. accTag
+            end
+        elseif kind == "clamp_lock" then
+            stateLine = (L.GPS_STATE_CLAMP_LOCK or "경계각 GPS 잠금") .. accTag
+        elseif kind == "clamped" then
+            stateLine = L.GPS_STATE_CLAMPED or "시점 숙임 · 추측항법"
+        elseif kind == "yielded" then
+            local raw = L.GPS_STATE_YIELDED
+            if type(raw) == "string" and raw:find("%", 1, true) then
+                local ok, fmt = pcall(string.format, raw, tostring((st and st.yieldReason) or "external"))
+                stateLine = (ok and fmt) or "외부 추적 우선 · 기본 센서"
+            else
+                stateLine = raw or "외부 추적 우선 · 기본 센서"
+            end
+        else
+            stateLine = L.GPS_STATE_SEARCHING or "GPS 탐색 중"
+        end
+        if stateLine and stateLine ~= "" then
+            GameTooltip:AddLine("• " .. stateLine, dr, dg, db, true)
+        end
+        if st and not st.locked and st.lastClamped and (st.obsCount or 0) == 0 then
+            GameTooltip:AddLine(L.GPS_HINT_PITCH or "카메라를 약간 수평으로 올리면 3D GPS가 더 빠르게 고정됩니다", 1.0, 0.82, 0.38, true)
+        end
+        if st and st.apiBlocked and kind ~= "blocked" then
+            GameTooltip:AddLine(L.PLAYER_LOC_GPS_BLOCKED or "Client GPS restricted — running in basic sensor mode", 0.94, 0.45, 0.36, true)
+        end
+        GameTooltip:AddLine(L.GPS_HINT_TOGGLE or "좌클릭: 자동 추적 전환 · 우클릭/▾: GPS 켜기·끄기", 0.78, 0.92, 0.96, true)
+        if kind ~= "off" then
+            GameTooltip:AddLine(L.GPS_HINT_RIGHTCLICK or "지도 우클릭으로 현재 위치 즉시 보정", 0.62, 0.84, 1.0, true)
+        end
+        GameTooltip:Show()
+    end)
+    findMeBtn:SetScript("OnLeave", function(self)
+        if DungeonRouteWindow.syncFindMeButton then
+            DungeonRouteWindow.syncFindMeButton()
+        elseif ns.UIKit and ns.UIKit.SetButtonStateColors then
+            ns.UIKit:SetButtonStateColors(self, 0.114, 0.157, 0.192, 0.96, 0.204, 0.298, 0.357, 0.90)
+        elseif self.SetBackdropColor then
+            self:SetBackdropColor(0.114, 0.157, 0.192, 0.96)
+        end
+        if GameTooltip_Hide then GameTooltip_Hide() end
+    end)
+
+    roomBadge = CreateFrame("Frame", nil, canvasFrame, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    roomBadge:SetHeight(16)
+    roomBadge:SetFrameLevel(canvasFrame:GetFrameLevel() + 34)
+    roomBadge:SetPoint("LEFT", findMeBtn, "RIGHT", 4, 0)
+    if DungeonRouteWindow.resolveDarkBackdrop then DungeonRouteWindow.resolveDarkBackdrop(roomBadge, 0.88) end
+    roomBadge.text = roomBadge:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    roomBadge.text:SetPoint("LEFT", 6, 0)
+    roomBadge.text:SetPoint("RIGHT", -6, 0)
+    roomBadge.text:SetJustifyH("LEFT")
+    if roomBadge.text.SetWordWrap then roomBadge.text:SetWordWrap(false) end
+    roomBadge.text:SetTextColor(0.62, 0.94, 0.98)
+    roomBadge:Hide()
+    DungeonRouteWindow.getRoomBadge = function() return roomBadge end
+
+    floorModeBtn = DungeonRouteWindow.createStyledButton(canvasFrame, L.BTN_FLOOR_ALL or "One Plate", 54, function()
+        return L.TIP_FLOOR_MODE or "Toggle between single unified view and individual floors"
+    end, function()
+        local d = unitState.viewed
+        if not d then return end
+        local allKey = DungeonRouteWindow.allKey(d)
+        if not allKey then return end
+        local geo = DungeonRouteWindow.resolveDungeonFloorGeometry(d)
+        if unitState.shownPage == allKey then
+            local targetKey = lastSingleFloor[d.key]
+            local loc = ns.PlayerLocation
+            if d == unitState.current and loc and loc.GetEstimate then
+                local est = loc.GetEstimate(d)
+                if est and est.active and est.page and est.page ~= allKey then
+                    targetKey = est.page
+                end
+            end
+            if not targetKey or targetKey == allKey then
+                for _, p in ipairs(geo and geo.pages or {}) do
+                    if p.key ~= allKey then targetKey = p.key; break end
+                end
+            end
+            if targetKey then
+                DungeonRouteWindow.selectFloor(d, targetKey)
+                ns.RefreshMap()
+            end
+        else
+            if unitState.shownPage then lastSingleFloor[d.key] = unitState.shownPage end
+            DungeonRouteWindow.selectFloor(d, allKey)
+            ns.RefreshMap()
+        end
+    end)
+    floorModeBtn:SetHeight(16)
+    floorModeBtn:SetFrameLevel(canvasFrame:GetFrameLevel() + 34)
+    floorModeBtn:SetPoint("BOTTOMLEFT", canvasFrame, "BOTTOMLEFT", 5, 5)
+    floorModeBtn:Hide()
+    DungeonRouteWindow.getFloorModeButton = function() return floorModeBtn end
+
+    overlayBtn = DungeonRouteWindow.createStyledButton(canvasFrame, L.BTN_OVERLAY or "Overlay", 56, function()
+        return L.FIELD_MAP_TIP or L.FIELD_MAP or "Toggle dungeon overlay map"
+    end, function()
+        if ns.ToggleFieldMap then ns.ToggleFieldMap() end
+    end)
+    overlayBtn:SetHeight(16)
+    overlayBtn:SetFrameLevel(canvasFrame:GetFrameLevel() + 34)
+    overlayBtn:SetPoint("BOTTOMRIGHT", canvasFrame, "BOTTOMRIGHT", -5, 5)
+    DungeonRouteWindow.getOverlayButton = function() return overlayBtn end
+    DungeonRouteWindow.syncOverlayButton = function()
+        if not overlayBtn then return end
+        local on = ns.db and ns.db.fieldMap == true
+        local lbl = (L and L.BTN_OVERLAY) or "Overlay"
+        if overlayBtn.label then overlayBtn.label:SetText(lbl) end
+        local ow = (overlayBtn.label and DungeonRouteWindow.getSafeStringWidth and DungeonRouteWindow.getSafeStringWidth(overlayBtn.label, 42)) or (#lbl * 6)
+        overlayBtn:SetWidth(math.max(52, math.min(96, math.ceil(ow) + 14)))
+        overlayBtn:SetText(lbl)
+        if overlayBtn.label and overlayBtn.label.SetTextColor then
+            if on then
+                overlayBtn.label:SetTextColor(0.35, 0.98, 0.90)
+            else
+                overlayBtn.label:SetTextColor(0.86, 0.90, 0.95)
+            end
+        end
+        if ns.UIKit and ns.UIKit.SetButtonStateColors then
+            if on then
+                ns.UIKit:SetButtonStateColors(overlayBtn, 0.09, 0.21, 0.23, 0.98, 0.18, 0.86, 0.80, 0.96)
+            else
+                ns.UIKit:SetButtonStateColors(overlayBtn, 0.114, 0.157, 0.192, 0.96, 0.204, 0.298, 0.357, 0.90)
+            end
+        else
+            if overlayBtn.SetBackdropColor then
+                if on then
+                    overlayBtn:SetBackdropColor(0.09, 0.21, 0.23, 0.98)
+                else
+                    overlayBtn:SetBackdropColor(0.114, 0.157, 0.192, 0.96)
+                end
+            end
+            if overlayBtn.SetBackdropBorderColor then
+                if on then
+                    overlayBtn:SetBackdropBorderColor(0.18, 0.86, 0.80, 0.96)
+                else
+                    overlayBtn:SetBackdropBorderColor(0.204, 0.298, 0.357, 0.90)
+                end
+            end
+        end
+    end
+    overlayBtn:HookScript("OnLeave", function()
+        if DungeonRouteWindow.syncOverlayButton then DungeonRouteWindow.syncOverlayButton() end
+    end)
     if ns.Map3D then ns.Map3D.Attach(canvasFrame, zoomReset) end
+    if ns.OfficialMapView then ns.OfficialMapView.Attach(canvasFrame) end
 
     entranceMark = DungeonRouteWindow.createEntranceMark()
 
@@ -2376,7 +3663,7 @@ function DungeonRouteWindow.createPrimaryWidget()
     DungeonRouteWindow.buildLegend()
     footerRegion = containerFrame:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
     footerRegion:SetPoint("BOTTOMLEFT", PAD, 4)
-    footerRegion:SetPoint("BOTTOMRIGHT", -PAD, 4)
+    footerRegion:SetPoint("BOTTOMRIGHT", -(PAD + 16), 4)
     footerRegion:SetJustifyH("LEFT")
     if footerRegion.SetWordWrap then footerRegion:SetWordWrap(false) end
     DungeonRouteWindow.buildResizeGrip()
@@ -2413,10 +3700,15 @@ function DungeonRouteWindow.createPrimaryWidget()
     lootBar = CreateFrame("Frame", nil, listContent)
     lootBar:SetSize(LIST_CONTENT_W, 62)
     lootLabel = lootBar:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-    local lootFilterBtn = DungeonRouteWindow.createStyledButton(lootBar, "전체", 54, function()
-        return (ns.locale == "ko" or ns.locale == "koKR")
-            and "전리품 다차원 필터 전환 (전체·착용가능·저항력·티어1·찜목록) · 아이템 우클릭으로 찜"
-            or "Cycle loot filter (All / Usable / Resist / Tier 1 / Wish) · Right-click items to wishlist"
+    local initFilterLbl = rawget(L, "LOOT_FILTER_ALL") or ((ns.locale == "ko" or ns.locale == "koKR") and "전체" or "All")
+    local lootFilterBtn = DungeonRouteWindow.createStyledButton(lootBar, initFilterLbl, 54, function()
+        local lblAll = rawget(L, "LOOT_FILTER_ALL") or ((ns.locale == "ko" or ns.locale == "koKR") and "전체" or "All")
+        local lblCls = rawget(L, "LOOT_FILTER_CLASS") or ((ns.locale == "ko" or ns.locale == "koKR") and "착용가능" or "Usable")
+        local lblWish = rawget(L, "LOOT_FILTER_WISH") or ((ns.locale == "ko" or ns.locale == "koKR") and "관심" or "Wish")
+        if ns.locale == "ko" or ns.locale == "koKR" then
+            return ("전리품 필터 전환 (%s·%s·저항력·티어1·%s) · 아이템 우클릭으로 찜"):format(lblAll, lblCls, lblWish)
+        end
+        return ("Cycle loot filter (%s / %s / Resist / Tier 1 / %s) · Right-click items to wishlist"):format(lblAll, lblCls, lblWish)
     end, function()
         if ns.ForeverCompanion and ns.ForeverCompanion.CycleLootFilter then
             ns.ForeverCompanion.CycleLootFilter()
@@ -2426,6 +3718,9 @@ function DungeonRouteWindow.createPrimaryWidget()
     lootFilterBtn:SetPoint("TOPRIGHT", lootBar, "TOPRIGHT", -2, 0)
     lootBar.filterBtn = lootFilterBtn
     lootLabel:SetPoint("TOPLEFT", 4, 0)
+    lootLabel:SetPoint("RIGHT", lootFilterBtn, "LEFT", -6, 0)
+    lootLabel:SetJustifyH("LEFT")
+    if lootLabel.SetWordWrap then lootLabel:SetWordWrap(true) end
     lootBar:EnableMouseWheel(true)
     lootBar:SetScript("OnMouseWheel", DungeonRouteWindow.listWheel)
     questNote = listContent:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall"); questNote:SetTextColor(0.80, 0.86, 0.92)
@@ -2435,9 +3730,19 @@ function DungeonRouteWindow.createPrimaryWidget()
 
     DungeonRouteWindow.buildPicker()
     buildCard()
+    containerFrame:SetScript("OnShow", function()
+        if ns.IndoorGPS and ns.IndoorGPS.SyncActive then ns.IndoorGPS.SyncActive() end
+        if ns.RefreshHUD then ns.RefreshHUD() end
+    end)
     containerFrame:SetScript("OnHide", function()
-        if picker then picker:Hide() end
-        if floorList then floorList:Hide() end
+        if canvasFrame and canvasFrame.pathHover then
+            canvasFrame.pathHover.elapsed = 0
+            canvasFrame.pathHover:Hide()
+        end
+        DungeonRouteWindow.pathHoverEnd()
+        DungeonRouteWindow.closeAllPopups()
+        if ns.IndoorGPS and ns.IndoorGPS.SyncActive then ns.IndoorGPS.SyncActive() end
+        if ns.RefreshHUD then ns.RefreshHUD() end
     end)
     DungeonRouteWindow.layoutWindowRegions()
     ns.ApplyAlpha()
@@ -2457,6 +3762,15 @@ local function addLootLines(tip, btn)
         end
     end
     tip:AddLine(L.LOOT_HINT, 0.5, 0.8, 1)
+    if ns and ns.ForeverCompanion and ns.ForeverCompanion.ToggleWishlist and btn.id then
+        local wished = ns.ForeverCompanion.IsWishlisted and ns.ForeverCompanion.IsWishlisted(btn.id)
+        if wished and L.LOOT_WISHLISTED then
+            tip:AddLine("|cff4eff78★|r " .. L.LOOT_WISHLISTED, 0.30, 0.95, 0.50)
+        end
+        if L.LOOT_WISH_HINT then
+            tip:AddLine(L.LOOT_WISH_HINT, 0.5, 0.8, 1)
+        end
+    end
 end
 
 local lootFillHooked = false
@@ -2504,6 +3818,9 @@ function DungeonRouteWindow.resolveLootOnClick(self, button)
         local wished = ns.ForeverCompanion.ToggleWishlist(self.id)
         if self.wishStar then self.wishStar:SetShown(wished) end
         if ns.RefreshMap then pcall(ns.RefreshMap) end
+        if GameTooltip and (not GameTooltip.IsOwned or GameTooltip:IsOwned(self)) then
+            DungeonRouteWindow.resolveLootOnEnter(self)
+        end
         return
     end
     local _, link = ns.ItemInfo(self.id)
@@ -2517,7 +3834,153 @@ function DungeonRouteWindow.resolveQualityBorder(resolvedValue, priorityQueue)
 end
 
 local cardRows = {}
+local cardSpellRows = {}
 local MODEL_H = 170
+
+local SPELL_TAG_COLOR = {
+    interrupt = { 1.00, 0.42, 0.28 },
+    dispel    = { 0.38, 0.76, 1.00 },
+    avoid     = { 1.00, 0.76, 0.24 },
+    tank      = { 0.64, 0.78, 0.94 },
+    heal      = { 0.34, 0.92, 0.56 },
+    adds      = { 0.80, 0.54, 1.00 },
+    phase     = { 1.00, 0.86, 0.36 },
+}
+
+local function resolveSpellLiveInfo(sp)
+    local sid = sp and (ns.CoerceSafeNumber and ns.CoerceSafeNumber(sp.id) or tonumber(sp.id)) or nil
+    local name, icon, castMs
+    local function safeIcon(v)
+        if ns.IsReadableValue and not ns.IsReadableValue(v) then return nil end
+        if type(v) == "number" then return (v == v and v > 0) and v or nil end
+        if type(v) == "string" then return v ~= "" and v or nil end
+        return nil
+    end
+    if sid and C_Spell and C_Spell.GetSpellInfo then
+        local ok, info = pcall(C_Spell.GetSpellInfo, sid)
+        if ok and (not ns.IsReadableValue or ns.IsReadableValue(info)) and type(info) == "table" then
+            if ns.CoerceSafeString then
+                name = ns.CoerceSafeString(info.name)
+            else
+                name = type(info.name) == "string" and info.name or nil
+            end
+            icon = safeIcon(info.iconID)
+            if ns.CoerceSafeNumber then
+                castMs = ns.CoerceSafeNumber(info.castTime)
+            else
+                castMs = tonumber(info.castTime)
+            end
+        end
+    elseif sid and GetSpellInfo then
+        local ok, nm, _, ic, ct = pcall(GetSpellInfo, sid)
+        if ok then
+            if ns.CoerceSafeString then
+                name = ns.CoerceSafeString(nm)
+            else
+                name = type(nm) == "string" and nm or nil
+            end
+            icon = safeIcon(ic)
+            if ns.CoerceSafeNumber then
+                castMs = ns.CoerceSafeNumber(ct)
+            else
+                castMs = tonumber(ct)
+            end
+        end
+    end
+    if not name or name == "" then
+        local lang = ns.db and ns.db.lang
+        if not lang or lang == "auto" then
+            lang = (ns.CoerceSafeString and ns.UnwrapSafeValue and ns.CoerceSafeString(ns.UnwrapSafeValue(GetLocale)))
+                or (GetLocale and GetLocale()) or "koKR"
+        end
+        local isKo = type(lang) == "string" and lang:sub(1, 2) == "ko"
+        name = (isKo and sp and sp.ko) or (sp and sp.en) or (sp and sp.ko) or ("Spell #" .. tostring(sid))
+    end
+    return name, icon or "Interface\\Icons\\INV_Misc_QuestionMark", castMs
+end
+
+function DungeonRouteWindow.resolveCardSpellOnEnter(self)
+    if not self.spellID then return end
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    local usedNative = false
+    if GameTooltip.SetSpellByID then
+        local ok = pcall(GameTooltip.SetSpellByID, GameTooltip, self.spellID)
+        usedNative = ok and true or false
+    end
+    if not usedNative then
+        GameTooltip:SetText(self.spellName or ("Spell #" .. tostring(self.spellID)), 1, 0.84, 0.25)
+    end
+    local tagKey = self.spellTag or "avoid"
+    local tagLabel = L["SPELL_TAG_" .. tagKey] or tagKey
+    local tc = SPELL_TAG_COLOR[tagKey] or SPELL_TAG_COLOR.avoid
+    GameTooltip:AddLine(" ")
+    GameTooltip:AddLine(tagLabel, tc[1], tc[2], tc[3])
+    if L.SPELL_HINT then
+        GameTooltip:AddLine(L.SPELL_HINT, 0.5, 0.8, 1, true)
+    end
+    GameTooltip:Show()
+end
+
+function DungeonRouteWindow.resolveCardSpellOnClick(self)
+    local sid = self and (ns.CoerceSafeNumber and ns.CoerceSafeNumber(self.spellID) or tonumber(self.spellID)) or nil
+    if not sid then return end
+    if IsShiftKeyDown and IsShiftKeyDown() and ChatEdit_InsertLink then
+        local link
+        if C_Spell and C_Spell.GetSpellLink then
+            local ok, lk = pcall(C_Spell.GetSpellLink, sid)
+            if ok and (not ns.IsReadableValue or ns.IsReadableValue(lk)) then
+                lk = ns.CoerceSafeString and ns.CoerceSafeString(lk) or (type(lk) == "string" and lk or nil)
+                if lk and lk ~= "" then link = lk end
+            end
+        elseif GetSpellLink then
+            local ok, lk = pcall(GetSpellLink, sid)
+            if ok and (not ns.IsReadableValue or ns.IsReadableValue(lk)) then
+                lk = ns.CoerceSafeString and ns.CoerceSafeString(lk) or (type(lk) == "string" and lk or nil)
+                if lk and lk ~= "" then link = lk end
+            end
+        end
+        if not link then
+            local spName = (ns.CoerceSafeString and ns.CoerceSafeString(self.spellName))
+                or ((not ns.IsReadableValue or ns.IsReadableValue(self.spellName)) and type(self.spellName) == "string" and self.spellName)
+                or tostring(sid)
+            link = ("|cff71d5ff|Hspell:%d|h[%s]|h|r"):format(sid, spName)
+        end
+        pcall(ChatEdit_InsertLink, link)
+    end
+end
+
+function DungeonRouteWindow.resolveCardSpellRow(entryKey)
+    local row = cardSpellRows[entryKey]
+    if row then return row end
+    row = CreateFrame("Button", nil, cardLayout.content)
+    row:SetSize(CARD_W - 40, 28)
+    row.icon = row:CreateTexture(nil, "ARTWORK")
+    row.icon:SetSize(20, 20); row.icon:SetPoint("LEFT", 1, 0)
+    row.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+    row.border = row:CreateTexture(nil, "BACKGROUND")
+    row.border:SetPoint("TOPLEFT", row.icon, "TOPLEFT", -1, 1)
+    row.border:SetPoint("BOTTOMRIGHT", row.icon, "BOTTOMRIGHT", 1, -1)
+    row.badge = row:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
+    row.badge:SetPoint("RIGHT", -2, 0)
+    row.badge:SetJustifyH("RIGHT")
+    row.name = row:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    row.name:SetPoint("TOPLEFT", row.icon, "TOPRIGHT", 6, 1)
+    row.name:SetPoint("RIGHT", row.badge, "LEFT", -4, 0)
+    row.name:SetJustifyH("LEFT")
+    if row.name.SetWordWrap then row.name:SetWordWrap(false) end
+    row.sub = row:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
+    row.sub:SetPoint("TOPLEFT", row.name, "BOTTOMLEFT", 0, -1)
+    row.sub:SetPoint("RIGHT", row.badge, "LEFT", -4, 0)
+    row.sub:SetJustifyH("LEFT")
+    if row.sub.SetWordWrap then row.sub:SetWordWrap(false) end
+    local hlVal = row:CreateTexture(nil, "HIGHLIGHT"); hlVal:SetAllPoints(); hlVal:SetColorTexture(1, 1, 1, 0.08)
+    row:RegisterForClicks("LeftButtonUp")
+    row:SetScript("OnEnter", DungeonRouteWindow.resolveCardSpellOnEnter)
+    row:SetScript("OnLeave", GameTooltip_Hide)
+    row:SetScript("OnClick", DungeonRouteWindow.resolveCardSpellOnClick)
+    cardSpellRows[entryKey] = row
+    return row
+end
 
 function DungeonRouteWindow.resolveCardRow(entryKey)
     local rowEntry = cardRows[entryKey]
@@ -2537,8 +4000,13 @@ function DungeonRouteWindow.resolveCardRow(entryKey)
     rowEntry.src:SetPoint("TOPLEFT", rowEntry.name, "BOTTOMLEFT", 0, -1); rowEntry.src:SetPoint("RIGHT", -2, 0)
     rowEntry.src:SetJustifyH("LEFT")
     if rowEntry.src.SetWordWrap then rowEntry.src:SetWordWrap(false) end
+    rowEntry.wishStar = rowEntry:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+    rowEntry.wishStar:SetPoint("RIGHT", -2, 0)
+    rowEntry.wishStar:SetJustifyH("RIGHT")
+    rowEntry.wishStar:SetText("|cff4eff78★|r")
+    rowEntry.wishStar:Hide()
     local hlVal = rowEntry:CreateTexture(nil, "HIGHLIGHT"); hlVal:SetAllPoints(); hlVal:SetColorTexture(1, 1, 1, 0.08)
-    rowEntry:RegisterForClicks("LeftButtonUp")
+    rowEntry:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     rowEntry:SetScript("OnEnter", DungeonRouteWindow.resolveLootOnEnter)
     rowEntry:SetScript("OnLeave", GameTooltip_Hide)
     rowEntry:SetScript("OnClick", DungeonRouteWindow.resolveLootOnClick)
@@ -2572,12 +4040,8 @@ local function resolveStepCreatureIDs(d, step)
 end
 
 function DungeonRouteWindow.resolveStepTactic(d, step, existingTip)
-    if not (d and d.key and step and step.id and ns.BossTactics) then return nil end
-    local lang = ns.db and ns.db.lang
-    if not lang or lang == "auto" then lang = (GetLocale and GetLocale()) or "koKR" end
-    if type(lang) ~= "string" or lang:sub(1, 2) ~= "ko" then return nil end
-    local byDungeon = ns.BossTactics[d.key]
-    local tac = byDungeon and byDungeon[step.id]
+    if not (d and d.key and step and step.id) then return nil end
+    local tac = ns.GetBossTactic and ns.GetBossTactic(d.key, step.id) or nil
     if not tac or tac == "" then return nil end
     if type(existingTip) == "string" and existingTip:find(tac, 1, true) then return nil end
     return tac
@@ -2605,11 +4069,16 @@ function DungeonRouteWindow.resolveModelRotate(self)
         self:SetScript("OnUpdate", nil)
         return
     end
-    local coordX = GetCursorPosition()
+    local coordX = ns.CoerceSafeNumber and ns.CoerceSafeNumber(ns.UnwrapSafeValue(GetCursorPosition)) or GetCursorPosition()
+    if type(coordX) ~= "number" then return end
     self.rot = (self.rot or 0.42) + (coordX - (self.dragX or coordX)) * 0.015
     self.dragX = coordX
     local rotate = self.SetRotation or self.SetFacing
     if rotate then pcall(rotate, self, self.rot) end
+end
+
+function DungeonRouteWindow.getCardLayout()
+    return cardLayout
 end
 
 function buildCard()
@@ -2620,21 +4089,116 @@ function buildCard()
     end
     cardLayout:SetWidth(CARD_W)
     cardLayout:SetFrameLevel((containerFrame:GetFrameLevel() or 1) + 10)
+    if cardLayout.SetClampedToScreen then cardLayout:SetClampedToScreen(true) end
     cardLayout:EnableMouse(true)
     local close = DungeonRouteWindow.createStyledButton(cardLayout, "X", 22, nil, function() unitState.selected, unitState.cardTrash = nil, nil; ns.RefreshMap() end)
+    DungeonRouteWindow.applyCloseButtonTone(close)
+    cardLayout.close = close
     close:SetPoint("TOPRIGHT", -4, -4)
     cardLayout.title = cardLayout:CreateFontString(nil, "ARTWORK", "GameFontNormalLarge")
     cardLayout.title:SetPoint("TOPLEFT", 8, -8); cardLayout.title:SetPoint("RIGHT", close, "LEFT", -4, 0)
     cardLayout.title:SetJustifyH("LEFT")
     if cardLayout.title.SetWordWrap then cardLayout.title:SetWordWrap(false) end
     cardLayout.kind = cardLayout:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall"); cardLayout.kind:SetTextColor(0.78, 0.85, 0.91)
-    cardLayout.kind:SetPoint("TOPLEFT", cardLayout.title, "BOTTOMLEFT", 0, -3)
+    cardLayout.kind:SetPoint("TOPLEFT", cardLayout.title, "BOTTOMLEFT", 0, -2)
+
+    -- 1-click Boss Action Strip directly below header
+    local actStrip = CreateFrame("Frame", nil, cardLayout)
+    actStrip:SetPoint("TOPLEFT", 6, -42)
+    actStrip:SetSize(CARD_W - 12, 22)
+    local function cardActTip(btn, getTxt)
+        btn:HookScript("OnEnter", function(self)
+            local txt = type(getTxt) == "function" and getTxt() or getTxt
+            if txt and txt ~= "" and GameTooltip then
+                GameTooltip:SetOwner(self, "ANCHOR_TOP")
+                GameTooltip:SetText(txt, 0.93, 0.96, 0.97, 1, true)
+                GameTooltip:Show()
+            end
+        end)
+        btn:HookScript("OnLeave", GameTooltip_Hide)
+    end
+    local function stepCardDelta(delta)
+        local dCur = unitState.viewed or unitState.current
+        if not (dCur and type(dCur.steps) == "table" and #dCur.steps > 0) then return end
+        local n = #dCur.steps
+        local idx = unitState.selected or 1
+        for _ = 1, n do
+            idx = ((idx - 1 + delta) % n) + 1
+            if dCur.steps[idx] and dCur.steps[idx].kind ~= "fork" then break end
+        end
+        unitState.selected, unitState.cardTrash = idx, nil
+        local pageKey, pos = DungeonRouteWindow.stepShown(dCur, idx)
+        DungeonRouteWindow.focusMapPosition(dCur, pageKey, pos)
+        ns.RefreshMap()
+        if ns.RefreshHUD then ns.RefreshHUD() end
+    end
+    local actPrev = DungeonRouteWindow.createStyledButton(actStrip, "◀", 22, nil, function() stepCardDelta(-1) end)
+    actPrev:SetPoint("LEFT", 0, 0); actPrev:SetHeight(20)
+    local actNext = DungeonRouteWindow.createStyledButton(actStrip, "▶", 22, nil, function() stepCardDelta(1) end)
+    actNext:SetPoint("LEFT", actPrev, "RIGHT", 2, 0); actNext:SetHeight(20)
+    local actDone = DungeonRouteWindow.createStyledButton(actStrip, rawget(L, "BOSS_ACT_DONE") or "Done", 50, nil, function()
+        local dCur = unitState.viewed or unitState.current
+        local idx = unitState.selected
+        if dCur and idx and ns.SetRouteStepCompleted and ns.IsRouteStepCompleted then
+            ns.SetRouteStepCompleted(dCur, idx, not ns.IsRouteStepCompleted(dCur, idx))
+            ns.RefreshMap()
+            if ns.RefreshHUD then ns.RefreshHUD() end
+        end
+    end)
+    actDone:SetPoint("LEFT", actNext, "RIGHT", 2, 0); actDone:SetHeight(20)
+    local actShare = DungeonRouteWindow.createStyledButton(actStrip, rawget(L, "BOSS_ACT_SHARE") or "Share", 44, nil, function()
+        if ns.BroadcastCurrentStepToChat then ns.BroadcastCurrentStepToChat() end
+    end)
+    actShare:SetPoint("LEFT", actDone, "RIGHT", 2, 0); actShare:SetHeight(20)
+    local actBoard = DungeonRouteWindow.createStyledButton(actStrip, rawget(L, "BOSS_ACT_BOARD") or "Board", 56, nil, function()
+        local rtv = ns.RaidTacticsView
+        local dCur = unitState.viewed or unitState.current
+        local idx = unitState.selected
+        local stp = dCur and idx and dCur.steps and dCur.steps[idx] or nil
+        if rtv and type(rtv.Toggle) == "function" and dCur and stp then
+            rtv.Toggle(dCur.key, stp.id)
+        end
+    end)
+    actBoard:SetPoint("LEFT", actShare, "RIGHT", 2, 0); actBoard:SetHeight(20)
+    local actPin = DungeonRouteWindow.createStyledButton(actStrip, rawget(L, "BOSS_ACT_PIN") or "Pin", 40, nil, function(_, button)
+        local dCur = unitState.viewed or unitState.current
+        local idx = unitState.selected
+        if not dCur then return end
+        if button == "RightButton" or not idx then
+            if ns.EntranceActive and ns.EntranceActive() then
+                if ns.StopEntrance then ns.StopEntrance() end
+            elseif ns.StartEntrance then
+                ns.StartEntrance(dCur)
+            end
+        else
+            local pageKey, pos = DungeonRouteWindow.stepShown(dCur, idx)
+            if pos then
+                DungeonRouteWindow.focusMapPosition(dCur, pageKey, pos)
+                ns.RefreshMap()
+            elseif ns.StartEntrance then
+                ns.StartEntrance(dCur)
+            end
+        end
+        if ns.RefreshHUD then ns.RefreshHUD() end
+    end)
+    actPin:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    actPin:SetPoint("LEFT", actBoard, "RIGHT", 2, 0); actPin:SetHeight(20)
+    cardActTip(actPrev, function() return rawget(L, "HUD_PREV_TIP") or "Previous step" end)
+    cardActTip(actNext, function() return rawget(L, "HUD_NEXT_TIP") or "Next step" end)
+    cardActTip(actDone, function() return rawget(L, "BOSS_ACT_DONE_TIP") or "Toggle completed state" end)
+    cardActTip(actShare, function() return rawget(L, "BOSS_ACT_SHARE_TIP") or "Share boss/step to chat" end)
+    cardActTip(actBoard, function() return rawget(L, "BOSS_ACT_BOARD_TIP") or "Open Tactics Board" end)
+    cardActTip(actPin, function() return rawget(L, "BOSS_ACT_PIN_TIP") or "Left-click: pin · Right-click: entrance arrow" end)
+    actStrip.prevBtn, actStrip.nextBtn, actStrip.doneBtn = actPrev, actNext, actDone
+    actStrip.shareBtn, actStrip.boardBtn, actStrip.pinBtn = actShare, actBoard, actPin
+    cardLayout.actionStrip = actStrip
+
     local mbg = cardLayout:CreateTexture(nil, "BACKGROUND", nil, 1)
-    mbg:SetPoint("TOPLEFT", 6, -44); mbg:SetPoint("TOPRIGHT", -6, -44); mbg:SetHeight(MODEL_H)
+    mbg:SetPoint("TOPLEFT", 6, -68); mbg:SetPoint("TOPRIGHT", -6, -68); mbg:SetHeight(MODEL_H)
     mbg:SetColorTexture(0, 0, 0, 0.45)
     cardLayout.mbg = mbg
     local matchRef = CreateFrame("PlayerModel", nil, cardLayout)
-    matchRef:SetPoint("TOPLEFT", 6, -44)
+    matchRef:SetPoint("TOPLEFT", 6, -68)
     matchRef:SetSize(CARD_W - 12, MODEL_H)
     matchRef:SetFrameLevel(cardLayout:GetFrameLevel() + 2)
     matchRef:EnableMouse(true)
@@ -2670,6 +4234,43 @@ function buildCard()
     cardLayout.noModel = cardLayout:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
     cardLayout.noModel:SetPoint("CENTER", mbg, "CENTER")
     ns.GetLocalizedEntryField(cardLayout.noModel, "NO_MODEL")
+
+    cardLayout.navInfo = cardLayout:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    cardLayout.navInfo:SetPoint("TOPLEFT", mbg, "BOTTOMLEFT", 2, -5)
+    cardLayout.navInfo:SetPoint("TOPRIGHT", mbg, "BOTTOMRIGHT", -2, -5)
+    cardLayout.navInfo:SetJustifyH("LEFT")
+    if cardLayout.navInfo.SetWordWrap then cardLayout.navInfo:SetWordWrap(true) end
+    cardLayout.navInfo:Hide()
+
+    local tabW = math.floor((CARD_W - 20) * 0.5)
+    cardLayout.tabLoot = DungeonRouteWindow.createStyledButton(cardLayout, L.CARD_TAB_LOOT or L.LOOT, tabW, nil, function()
+        if unitState.cardTab ~= "loot" then
+            unitState.cardTab = "loot"
+            if cardLayout.scroll and cardLayout.scroll.SetVerticalScroll then cardLayout.scroll:SetVerticalScroll(0) end
+            if unitState.viewed then plotCard(unitState.viewed) end
+        end
+    end)
+    cardLayout.tabLoot:SetHeight(20)
+    cardLayout.tabSpells = DungeonRouteWindow.createStyledButton(cardLayout, L.CARD_TAB_SPELLS or "Abilities", tabW, nil, function()
+        if unitState.cardTab ~= "spells" then
+            unitState.cardTab = "spells"
+            if cardLayout.scroll and cardLayout.scroll.SetVerticalScroll then cardLayout.scroll:SetVerticalScroll(0) end
+            if unitState.viewed then plotCard(unitState.viewed) end
+        end
+    end)
+    cardLayout.tabSpells:SetHeight(20)
+    cardLayout.tabTactic = DungeonRouteWindow.createStyledButton(cardLayout, L.CARD_TAB_TACTIC or "Diagram", tabW, nil, function()
+        if unitState.cardTab ~= "tactic" then
+            unitState.cardTab = "tactic"
+            if cardLayout.scroll and cardLayout.scroll.SetVerticalScroll then cardLayout.scroll:SetVerticalScroll(0) end
+            if unitState.viewed then plotCard(unitState.viewed) end
+        end
+    end)
+    cardLayout.tabTactic:SetHeight(20)
+    cardLayout.tabLoot:Hide()
+    cardLayout.tabSpells:Hide()
+    cardLayout.tabTactic:Hide()
+
     cardLayout.lootLabel = cardLayout:CreateFontString(nil, "ARTWORK", "GameFontNormalSmall")
     cardLayout.lootLabel:SetPoint("TOPLEFT", mbg, "BOTTOMLEFT", 2, -8)
 
@@ -2677,6 +4278,19 @@ function buildCard()
     cardLayout.content = CreateFrame("Frame", nil, cardLayout.scroll)
     cardLayout.content:SetSize(CARD_W - 40, 10)
     cardLayout.scroll:SetScrollChild(cardLayout.content)
+
+    cardLayout.tacticText = cardLayout.content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    cardLayout.tacticText:SetPoint("TOPLEFT", cardLayout.content, "TOPLEFT", 2, -2)
+    cardLayout.tacticText:SetWidth(CARD_W - 44)
+    cardLayout.tacticText:SetJustifyH("LEFT")
+    if cardLayout.tacticText.SetWordWrap then cardLayout.tacticText:SetWordWrap(true) end
+    cardLayout.tacticText:Hide()
+    cardLayout.tacticBlocks = {}
+    cardLayout.spellTagSummary = cardLayout.content:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
+    cardLayout.spellTagSummary:SetJustifyH("LEFT")
+    cardLayout.spellTagSummary:SetWidth(CARD_W - 44)
+    if cardLayout.spellTagSummary.SetWordWrap then cardLayout.spellTagSummary:SetWordWrap(true) end
+    cardLayout.spellTagSummary:Hide()
 
     local lbVal = CreateFrame("StatusBar", nil, cardLayout)
     lbVal:SetPoint("BOTTOMLEFT", 8, 7); lbVal:SetPoint("BOTTOMRIGHT", -8, 7)
@@ -2714,6 +4328,44 @@ function anchorCard()
         cardLayout:SetPoint("TOPLEFT", containerFrame, "TOPRIGHT", 2, 0)
     end
     cardLayout:SetHeight(DungeonRouteWindow.getSafeFrameHeight(containerFrame, 480))
+    if DungeonRouteWindow.syncCardScrollBar then DungeonRouteWindow.syncCardScrollBar() end
+end
+
+function DungeonRouteWindow.syncCardScrollBar()
+    if not (cardLayout and cardLayout.scroll and cardLayout.content) then return end
+    local scroll = cardLayout.scroll
+    if scroll.UpdateScrollChildRect then pcall(scroll.UpdateScrollChildRect, scroll) end
+    local sb = type(scroll) == "table" and rawget(scroll, "ScrollBar") or nil
+    if type(sb) ~= "table" and type(sb) ~= "userdata" then
+        local maybeSb = scroll.ScrollBar
+        if type(maybeSb) == "table" or type(maybeSb) == "userdata" then sb = maybeSb end
+    end
+    local contentH = DungeonRouteWindow.getSafeFrameHeight(cardLayout.content, 0)
+    local viewH = DungeonRouteWindow.getSafeFrameHeight(scroll, 0)
+    if viewH <= 0 then
+        local cardH = DungeonRouteWindow.getSafeFrameHeight(cardLayout, 420)
+        viewH = math.max(80, cardH - (unitState.cardTrash and 72 or 260))
+    end
+    local needScroll = contentH > (viewH + 2)
+    if sb and sb.SetShown then sb:SetShown(needScroll) end
+    if not needScroll and scroll.SetVerticalScroll then
+        scroll:SetVerticalScroll(0)
+    end
+end
+
+function DungeonRouteWindow.anchorCardNavBelow()
+    if not (cardLayout and cardLayout.mbg) then return end
+    if unitState.cardTrash then return end
+    local navShown = cardLayout.navInfo and cardLayout.navInfo:IsShown() and (cardLayout._lastNavText or "") ~= ""
+    local navAnchor = navShown and cardLayout.navInfo or cardLayout.mbg
+    if cardLayout._showTabs and cardLayout.tabLoot then
+        cardLayout.tabLoot:ClearAllPoints()
+        cardLayout.tabLoot:SetPoint("TOPLEFT", navAnchor, "BOTTOMLEFT", 0, -6)
+    elseif cardLayout.lootLabel and cardLayout.lootLabel:IsShown() then
+        cardLayout.lootLabel:ClearAllPoints()
+        cardLayout.lootLabel:SetPoint("TOPLEFT", navAnchor, "BOTTOMLEFT", 2, -8)
+    end
+    DungeonRouteWindow.syncCardScrollBar()
 end
 
 local function hasModelLoadedData(m, prevFileID, prevDisplayID)
@@ -2781,14 +4433,29 @@ function DungeonRouteWindow.assignCardModel(step, d)
             matchRef.request = nil
             return tryCandidate(idx + 1)
         end
+        local function captureLoadedDisplay()
+            if cand.method == "SetCreature" and matchRef.GetDisplayInfo then
+                local okG, gotDid = pcall(matchRef.GetDisplayInfo, matchRef)
+                gotDid = okG and tonumber(gotDid) or 0
+                if gotDid > 0 and gotDid ~= prevDisp then
+                    if DungeonRouteWindow.cacheStepDisplayID(cand.id, gotDid, step) and ns.RefreshMap then
+                        ns.RefreshMap(true)
+                    end
+                end
+            end
+        end
         if hasModelLoadedData(matchRef, prevFile, prevDisp) then
             ticket.loaded = true
+            captureLoadedDisplay()
         end
         applyModelView(matchRef)
         if C_Timer and C_Timer.After then
             C_Timer.After(0.05, function()
                 if matchRef.request == ticket and matchRef.routeActive then
-                    if hasModelLoadedData(matchRef, prevFile, prevDisp) then ticket.loaded = true end
+                    if hasModelLoadedData(matchRef, prevFile, prevDisp) then
+                        ticket.loaded = true
+                        captureLoadedDisplay()
+                    end
                     applyModelView(matchRef)
                 end
             end)
@@ -2796,6 +4463,7 @@ function DungeonRouteWindow.assignCardModel(step, d)
                 if matchRef.request ~= ticket or not matchRef.routeActive then return end
                 if ticket.loaded or hasModelLoadedData(matchRef, prevFile, prevDisp) then
                     ticket.loaded = true
+                    captureLoadedDisplay()
                     applyModelView(matchRef)
                     return
                 end
@@ -2843,38 +4511,393 @@ function DungeonRouteWindow.visibleStepLoot(step)
     return visible
 end
 
+function DungeonRouteWindow.refreshCardNavInfo(d)
+    if not (cardLayout and cardLayout.navInfo and cardLayout:IsShown()) then return end
+    if unitState.cardTrash then return end
+    d = d or unitState.viewed
+    local index = unitState.selected
+    if not (d and index and d == unitState.current and d.steps and d.steps[index]) then return end
+    local now = (ns.CoerceSafeNumber and ns.UnwrapSafeValue and ns.CoerceSafeNumber(ns.UnwrapSafeValue(GetTime))) or 0
+    if now > 0 and cardLayout._lastNavAt and (now - cardLayout._lastNavAt) < 0.4 then return end
+    cardLayout._lastNavAt = now
+    local navLines = nil
+    if ns.PlayerLocation and ns.PlayerLocation.GetBossNavInfo and ns.PlayerLocation.FormatNavSummary then
+        local _, navSummary = ns.PlayerLocation.GetBossNavInfo(d, index)
+        if navSummary then
+            local navHead, navWarns = ns.PlayerLocation.FormatNavSummary(navSummary)
+            local buf = {}
+            if navHead then buf[#buf + 1] = navHead end
+            if navWarns then
+                for _, wl in ipairs(navWarns) do buf[#buf + 1] = wl end
+            end
+            if #buf > 0 then navLines = table.concat(buf, "\n") end
+        end
+    end
+    if navLines then
+        if navLines ~= cardLayout._lastNavText or not cardLayout.navInfo:IsShown() then
+            cardLayout._lastNavText = navLines
+            if cardLayout.navInfo.SetHeight then cardLayout.navInfo:SetHeight(0) end
+            cardLayout.navInfo:SetText(navLines)
+            cardLayout.navInfo:Show()
+            DungeonRouteWindow.anchorCardNavBelow()
+        end
+    elseif cardLayout._lastNavText ~= nil or cardLayout.navInfo:IsShown() then
+        cardLayout._lastNavText = nil
+        cardLayout.navInfo:SetText("")
+        cardLayout.navInfo:Hide()
+        DungeonRouteWindow.anchorCardNavBelow()
+    end
+end
+
 function plotCard(d)
     local index = unitState.selected
     local step = index and d.steps[index]
     local radioOptionGroup = unitState.cardTrash and d.trashGroups and d.trashGroups[unitState.cardTrash]
     if unitState.cardTrash and not radioOptionGroup then unitState.cardTrash = nil end
     local stepCreatures = step and resolveStepCreatureIDs(d, step) or nil
-    if not radioOptionGroup and (not step or not (step.model or (stepCreatures and #stepCreatures > 0) or (step.loot and #step.loot > 0))) then
+    local bossSpells = (not radioOptionGroup and step and ns.GetBossSpells) and ns.GetBossSpells(d.key, step.id) or nil
+    local raidPhases = (not radioOptionGroup and step and ns.GetRaidTactic) and ns.GetRaidTactic(d.key, step.id) or nil
+    local hasRaidTactic = (raidPhases ~= nil and #raidPhases > 0)
+    local hasSpellsOrTactic = (not radioOptionGroup and step) and ((bossSpells and #bossSpells > 0) or hasRaidTactic or (DungeonRouteWindow.resolveStepTactic and DungeonRouteWindow.resolveStepTactic(d, step) ~= nil)) or false
+    if not radioOptionGroup and (not step or not (step.model or (stepCreatures and #stepCreatures > 0) or (step.loot and #step.loot > 0) or hasSpellsOrTactic)) then
         cardLayout:Hide(); cardLayout.modelFor = nil
         return
     end
     cardLayout:Show()
     anchorCard()
-    local ids, top
+    local ids
+    local showTabs = false
     if radioOptionGroup then
         local gLoot = DungeonRouteWindow.filterExistingLoot(radioOptionGroup.loot) or {}
         cardLayout.title:SetText(translationHelper(radioOptionGroup.name))
         cardLayout.kind:SetText(radioOptionGroup.trash and L.TRASH_ALL or (radioOptionGroup.source and L.LOOT or L.TRASH_NAMED))
         cardLayout.mbg:Hide(); cardLayout.model.routeActive = nil; cardLayout.model.request = nil; cardLayout.model:Hide(); cardLayout.noModel:Hide(); cardLayout.modelFor = nil
+        if cardLayout.actionStrip then cardLayout.actionStrip:Hide() end
+        if cardLayout.navInfo then cardLayout.navInfo:SetText(""); cardLayout.navInfo:Hide() end
+        cardLayout._lastNavText = nil
+        cardLayout._showTabs = false
+        if cardLayout.tabLoot then cardLayout.tabLoot:Hide() end
+        if cardLayout.tabSpells then cardLayout.tabSpells:Hide() end
+        if cardLayout.tabTactic then cardLayout.tabTactic:Hide() end
+        if ns.RaidTacticsView and ns.RaidTacticsView.HideCardPanel then ns.RaidTacticsView.HideCardPanel(cardLayout.content) end
+        cardLayout.lootLabel:Show()
         cardLayout.lootLabel:ClearAllPoints(); cardLayout.lootLabel:SetPoint("TOPLEFT", 10, -44)
         cardLayout.lootLabel:SetText(L.LOOT .. (" (%d)"):format(#gLoot))
-        ids, top = gLoot, 44
+        ids = gLoot
     else
         cardLayout.title:SetText(ns.ResolveRouteStepDisplayTitle(d, index))
         local kind = L["KIND_" .. step.kind] or step.kind
         if step.optional then kind = kind .. " · " .. L.OPTIONAL end
         cardLayout.kind:SetText(kind)
+        if cardLayout.actionStrip then
+            local as = cardLayout.actionStrip
+            as:Show()
+            local isDone = ns.IsRouteStepCompleted and ns.IsRouteStepCompleted(d, index) or false
+            as.doneBtn:SetText(isDone and ("↩ " .. (rawget(L, "BOSS_ACT_UNDONE") or "Undo")) or ("✓ " .. (rawget(L, "BOSS_ACT_DONE") or "Done")))
+            if as.doneBtn.SetBackdropBorderColor then
+                if isDone then
+                    as.doneBtn:SetBackdropBorderColor(0.32, 0.86, 0.56, 0.96)
+                else
+                    as.doneBtn:SetBackdropBorderColor(0.204, 0.298, 0.357, 1.00)
+                end
+            end
+            as.shareBtn:SetText(rawget(L, "BOSS_ACT_SHARE") or "Share")
+            as.boardBtn:SetText(rawget(L, "BOSS_ACT_BOARD") or "Board")
+            local canBoard = hasRaidTactic and ns.RaidTacticsView and type(ns.RaidTacticsView.Toggle) == "function"
+            if as.boardBtn.SetEnabled then as.boardBtn:SetEnabled(canBoard and true or false) end
+            as.boardBtn:SetAlpha(canBoard and 1 or 0.42)
+            as.pinBtn:SetText(rawget(L, "BOSS_ACT_PIN") or "Pin")
+        end
         cardLayout.mbg:Show()
         DungeonRouteWindow.assignCardModel(step, d)
-        cardLayout.lootLabel:ClearAllPoints(); cardLayout.lootLabel:SetPoint("TOPLEFT", cardLayout.mbg, "BOTTOMLEFT", 2, -8)
-        ids, top = DungeonRouteWindow.visibleStepLoot(step) or {}, 44 + MODEL_H
-        cardLayout.lootLabel:SetText(L.LOOT .. (#ids > 0 and (" (%d)"):format(#ids) or ""))
+        ids = DungeonRouteWindow.visibleStepLoot(step) or {}
+
+        -- Dynamic pathfinding distance & hazard banner for clicked boss
+        local navAnchor = cardLayout.mbg
+        local navLines = nil
+        if ns.PlayerLocation and ns.PlayerLocation.GetBossNavInfo and ns.PlayerLocation.FormatNavSummary then
+            local _, navSummary = ns.PlayerLocation.GetBossNavInfo(d, index)
+            if navSummary then
+                local navHead, navWarns = ns.PlayerLocation.FormatNavSummary(navSummary)
+                local buf = {}
+                if navHead then buf[#buf + 1] = navHead end
+                if navWarns then
+                    for _, wl in ipairs(navWarns) do buf[#buf + 1] = wl end
+                end
+                if #buf > 0 then navLines = table.concat(buf, "\n") end
+            end
+        end
+        if cardLayout.navInfo then
+            if navLines then
+                if cardLayout.navInfo.SetHeight then cardLayout.navInfo:SetHeight(0) end
+                cardLayout.navInfo:SetText(navLines)
+                cardLayout.navInfo:Show()
+                navAnchor = cardLayout.navInfo
+            else
+                cardLayout.navInfo:SetText("")
+                cardLayout.navInfo:Hide()
+            end
+            cardLayout._lastNavText = navLines
+            cardLayout._lastNavAt = (ns.CoerceSafeNumber and ns.UnwrapSafeValue and ns.CoerceSafeNumber(ns.UnwrapSafeValue(GetTime))) or 0
+        end
+
+        if not hasRaidTactic and unitState.cardTab == "tactic" then
+            unitState.cardTab = "loot"
+        end
+        showTabs = (step.kind == "boss" or hasSpellsOrTactic) and (cardLayout.tabLoot ~= nil and cardLayout.tabSpells ~= nil)
+        cardLayout._showTabs = showTabs
+        if showTabs then
+            local spCount = bossSpells and #bossSpells or 0
+            local tab = (unitState.cardTab == "tactic" and hasRaidTactic) and "tactic"
+                or (unitState.cardTab == "spells" and "spells" or "loot")
+            local nTabs = (hasRaidTactic and cardLayout.tabTactic) and 3 or 2
+            local totalW = CARD_W - 16 - (nTabs - 1) * 4
+            local lblLoot = (L.CARD_TAB_LOOT or L.LOOT) .. (#ids > 0 and (" (%d)"):format(#ids) or "")
+            local lblSpells = (L.CARD_TAB_SPELLS or "Abilities") .. (spCount > 0 and (" (%d)"):format(spCount) or "")
+            local lblTactic = L.CARD_TAB_TACTIC or "Diagram"
+
+            local function measureTabW(btnObj, txt)
+                local fs = btnObj and (btnObj.label or (btnObj.GetFontString and btnObj:GetFontString()))
+                if fs then
+                    if fs.SetWordWrap then fs:SetWordWrap(false) end
+                    if fs.SetWidth then fs:SetWidth(0) end
+                    fs:SetText(txt)
+                    local sw = DungeonRouteWindow.getSafeStringWidth and DungeonRouteWindow.getSafeStringWidth(fs, 0)
+                        or ((fs.GetStringWidth and fs:GetStringWidth()) or 0)
+                    if sw and sw > 0 then return math.ceil(sw) + 12 end
+                end
+                return math.max(48, #txt * 6 + 12)
+            end
+
+            local tabBtns = nTabs == 3
+                and { cardLayout.tabLoot, cardLayout.tabSpells, cardLayout.tabTactic }
+                or { cardLayout.tabLoot, cardLayout.tabSpells }
+            local tabLbls = nTabs == 3 and { lblLoot, lblSpells, lblTactic } or { lblLoot, lblSpells }
+            local wants, sumWant = {}, 0
+            for ti = 1, nTabs do
+                local wv = math.max(46, measureTabW(tabBtns[ti], tabLbls[ti]))
+                wants[ti] = wv
+                sumWant = sumWant + wv
+            end
+            local widths, usedW = {}, 0
+            for ti = 1, nTabs do
+                if ti < nTabs then
+                    local alloc = math.max(46, math.floor(totalW * wants[ti] / math.max(1, sumWant) + 0.5))
+                    local maxAllow = totalW - usedW - 46 * (nTabs - ti)
+                    if alloc > maxAllow then alloc = maxAllow end
+                    widths[ti] = alloc
+                    usedW = usedW + alloc
+                else
+                    widths[ti] = math.max(46, totalW - usedW)
+                end
+            end
+
+            cardLayout.tabLoot:SetWidth(widths[1])
+            cardLayout.tabSpells:SetWidth(widths[2])
+            cardLayout.tabLoot:ClearAllPoints()
+            cardLayout.tabLoot:SetPoint("TOPLEFT", navAnchor, "BOTTOMLEFT", 0, -6)
+            cardLayout.tabSpells:ClearAllPoints()
+            cardLayout.tabSpells:SetPoint("LEFT", cardLayout.tabLoot, "RIGHT", 4, 0)
+            cardLayout.tabLoot:SetText(lblLoot)
+            cardLayout.tabSpells:SetText(lblSpells)
+            cardLayout.tabLoot:SetAlpha(tab == "loot" and 1 or 0.62)
+            cardLayout.tabSpells:SetAlpha(tab == "spells" and 1 or 0.62)
+            if ns.Skin and ns.Skin.Select then
+                ns.Skin.Select(cardLayout.tabLoot, tab == "loot")
+                ns.Skin.Select(cardLayout.tabSpells, tab == "spells")
+            end
+            cardLayout.tabLoot:Show()
+            cardLayout.tabSpells:Show()
+            if cardLayout.tabTactic then
+                if nTabs == 3 then
+                    cardLayout.tabTactic:SetWidth(widths[3])
+                    cardLayout.tabTactic:ClearAllPoints()
+                    cardLayout.tabTactic:SetPoint("LEFT", cardLayout.tabSpells, "RIGHT", 4, 0)
+                    cardLayout.tabTactic:SetText(lblTactic)
+                    cardLayout.tabTactic:SetAlpha(tab == "tactic" and 1 or 0.62)
+                    if ns.Skin and ns.Skin.Select then ns.Skin.Select(cardLayout.tabTactic, tab == "tactic") end
+                    cardLayout.tabTactic:Show()
+                else
+                    cardLayout.tabTactic:Hide()
+                end
+            end
+            cardLayout.lootLabel:Hide()
+        else
+            if cardLayout.tabLoot then cardLayout.tabLoot:Hide() end
+            if cardLayout.tabSpells then cardLayout.tabSpells:Hide() end
+            if cardLayout.tabTactic then cardLayout.tabTactic:Hide() end
+            cardLayout.lootLabel:Show()
+            cardLayout.lootLabel:ClearAllPoints(); cardLayout.lootLabel:SetPoint("TOPLEFT", navAnchor, "BOTTOMLEFT", 2, -8)
+            cardLayout.lootLabel:SetText(L.LOOT .. (#ids > 0 and (" (%d)"):format(#ids) or ""))
+        end
     end
+
+    local activeTab = (showTabs and unitState.cardTab == "tactic" and hasRaidTactic) and "tactic"
+        or ((showTabs and unitState.cardTab == "spells") and "spells" or "loot")
+    local listKey = radioOptionGroup and ("g" .. tostring(radioOptionGroup)) or ("s" .. tostring(step) .. ":" .. activeTab)
+    if cardLayout.listKey ~= listKey then
+        cardLayout.listKey = listKey
+        if cardLayout.scroll.SetVerticalScroll then cardLayout.scroll:SetVerticalScroll(0) end
+    end
+
+    if activeTab == "tactic" and ns.RaidTacticsView and ns.RaidTacticsView.RenderCardPanel then
+        cardLayout.loadBar:Hide()
+        cardLayout.scroll:ClearAllPoints()
+        cardLayout.scroll:SetPoint("TOPLEFT", cardLayout.tabLoot, "BOTTOMLEFT", 0, -6)
+        cardLayout.scroll:SetPoint("BOTTOMRIGHT", cardLayout, "BOTTOMRIGHT", -28, 8)
+        for subIndex = 1, #cardRows do cardRows[subIndex]:Hide() end
+        for subIndex = 1, #cardSpellRows do cardSpellRows[subIndex]:Hide() end
+        if cardLayout.tacticText then cardLayout.tacticText:Hide() end
+        if cardLayout.tacticBlocks then
+            for bi = 1, #cardLayout.tacticBlocks do cardLayout.tacticBlocks[bi]:Hide() end
+        end
+        if cardLayout.spellTagSummary then cardLayout.spellTagSummary:Hide() end
+        cardLayout.more:SetText("")
+        local totalH = ns.RaidTacticsView.RenderCardPanel(cardLayout.content, d.key, step.id, CARD_W - 40, function()
+            if unitState.viewed then plotCard(unitState.viewed) end
+        end)
+        cardLayout.content:SetHeight(math.max(120, (totalH or 160) + 8))
+        DungeonRouteWindow.syncCardScrollBar()
+        return
+    end
+    if ns.RaidTacticsView and ns.RaidTacticsView.HideCardPanel then
+        ns.RaidTacticsView.HideCardPanel(cardLayout.content)
+    end
+    if activeTab ~= "spells" then
+        if cardLayout.tacticBlocks then
+            for bi = 1, #cardLayout.tacticBlocks do cardLayout.tacticBlocks[bi]:Hide() end
+        end
+        if cardLayout.spellTagSummary then cardLayout.spellTagSummary:Hide() end
+    end
+
+    if activeTab == "spells" then
+        cardLayout.loadBar:Hide()
+        cardLayout.scroll:ClearAllPoints()
+        cardLayout.scroll:SetPoint("TOPLEFT", cardLayout.tabLoot, "BOTTOMLEFT", 0, -6)
+        cardLayout.scroll:SetPoint("BOTTOMRIGHT", cardLayout, "BOTTOMRIGHT", -28, 8)
+        for subIndex = 1, #cardRows do cardRows[subIndex]:Hide() end
+        if cardLayout.tacticText then cardLayout.tacticText:SetText(""); cardLayout.tacticText:Hide() end
+
+        local rowTop = 2
+        local tip = translationHelper(step.tip)
+        local tac = DungeonRouteWindow.resolveStepTactic and DungeonRouteWindow.resolveStepTactic(d, step, tip)
+        local summonHint = ns.ForeverCompanion and ns.ForeverCompanion.GetBossSummonHint and ns.ForeverCompanion.GetBossSummonHint(d.key, step)
+        local subBlocks = {}
+        if tac and tac ~= "" then
+            subBlocks[#subBlocks + 1] = { lbl = rawget(L, "TACTIC_LBL_SUMMARY") or "Tactic", txt = tac, c = { 0.34, 0.85, 0.64 }, hex = "5ce0a8" }
+        end
+        if tip and tip ~= "" and tip ~= tac then
+            subBlocks[#subBlocks + 1] = { lbl = rawget(L, "TACTIC_LBL_TIP") or "Tip", txt = tip, c = { 0.45, 0.72, 0.96 }, hex = "72b8f5" }
+        end
+        if summonHint and summonHint ~= "" then
+            subBlocks[#subBlocks + 1] = { lbl = rawget(L, "TACTIC_LBL_SUMMON") or "Summon", txt = summonHint, c = { 1.00, 0.78, 0.32 }, hex = "ffc852" }
+        end
+        cardLayout.tacticBlocks = cardLayout.tacticBlocks or {}
+        for bi = 1, #cardLayout.tacticBlocks do cardLayout.tacticBlocks[bi]:Hide() end
+        local blkW = CARD_W - 44
+        for bi, info in ipairs(subBlocks) do
+            local blk = cardLayout.tacticBlocks[bi]
+            if not blk then
+                blk = CreateFrame("Frame", nil, cardLayout.content)
+                blk.bg = blk:CreateTexture(nil, "BACKGROUND")
+                blk.bg:SetAllPoints()
+                blk.bg:SetColorTexture(0.08, 0.11, 0.14, 0.82)
+                blk.bar = blk:CreateTexture(nil, "ARTWORK")
+                blk.bar:SetPoint("TOPLEFT", 0, 0)
+                blk.bar:SetPoint("BOTTOMLEFT", 0, 0)
+                blk.bar:SetWidth(2)
+                blk.lbl = blk:CreateFontString(nil, "OVERLAY", "GameFontNormalSmall")
+                blk.lbl:SetPoint("TOPLEFT", 6, -3)
+                blk.lbl:SetJustifyH("LEFT")
+                blk.txt = blk:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+                blk.txt:SetPoint("TOPLEFT", 6, -16)
+                blk.txt:SetJustifyH("LEFT")
+                if blk.txt.SetWordWrap then blk.txt:SetWordWrap(true) end
+                cardLayout.tacticBlocks[bi] = blk
+            end
+            blk:ClearAllPoints()
+            blk:SetPoint("TOPLEFT", cardLayout.content, "TOPLEFT", 2, -rowTop)
+            blk:SetWidth(blkW)
+            blk.bar:SetColorTexture(info.c[1], info.c[2], info.c[3], 0.96)
+            blk.lbl:SetText("|cff" .. info.hex .. "[" .. info.lbl .. "]|r")
+            blk.txt:SetWidth(blkW - 10)
+            blk.txt:SetText(info.txt)
+            local th = (blk.txt.GetStringHeight and blk.txt:GetStringHeight()) or 0
+            if th < 12 then th = math.max(14, math.ceil(#info.txt / 30) * 13) end
+            local bh = math.ceil(19 + th + 4)
+            blk:SetHeight(bh)
+            blk:Show()
+            rowTop = rowTop + bh + 4
+        end
+        if cardLayout.spellTagSummary then
+            if bossSpells and #bossSpells > 0 then
+                local tagCounts, tagOrder = {}, {}
+                for _, sp in ipairs(bossSpells) do
+                    local tk = sp.tag or "avoid"
+                    if not tagCounts[tk] then
+                        tagCounts[tk] = 0
+                        tagOrder[#tagOrder + 1] = tk
+                    end
+                    tagCounts[tk] = tagCounts[tk] + 1
+                end
+                local tagChips = {}
+                for _, tk in ipairs(tagOrder) do
+                    local tc = SPELL_TAG_COLOR[tk] or SPELL_TAG_COLOR.avoid
+                    local hex = string.format("%02x%02x%02x", math.floor(tc[1] * 255), math.floor(tc[2] * 255), math.floor(tc[3] * 255))
+                    tagChips[#tagChips + 1] = ("|cff%s%s %d|r"):format(hex, L["SPELL_TAG_" .. tk] or tk, tagCounts[tk])
+                end
+                cardLayout.spellTagSummary:ClearAllPoints()
+                cardLayout.spellTagSummary:SetPoint("TOPLEFT", cardLayout.content, "TOPLEFT", 4, -rowTop)
+                cardLayout.spellTagSummary:SetWidth(blkW - 4)
+                cardLayout.spellTagSummary:SetText(table.concat(tagChips, " · "))
+                cardLayout.spellTagSummary:Show()
+                rowTop = rowTop + 16
+            else
+                cardLayout.spellTagSummary:SetText("")
+                cardLayout.spellTagSummary:Hide()
+            end
+        end
+
+        local spShown = 0
+        for si, sp in ipairs(bossSpells or {}) do
+            local row = DungeonRouteWindow.resolveCardSpellRow(si)
+            local spName, spIcon, castMs = resolveSpellLiveInfo(sp)
+            local tagKey = sp.tag or "avoid"
+            local tc = SPELL_TAG_COLOR[tagKey] or SPELL_TAG_COLOR.avoid
+            local tagLabel = L["SPELL_TAG_" .. tagKey] or tagKey
+            row.spellID = sp.id
+            row.spellName = spName
+            row.spellTag = tagKey
+            row.icon:SetTexture(spIcon)
+            row.border:SetColorTexture(tc[1], tc[2], tc[3], 0.92)
+            row.name:SetText(spName)
+            row.badge:SetText(tagLabel)
+            row.badge:SetTextColor(tc[1], tc[2], tc[3])
+            local castTxt
+            if castMs and castMs > 0 then
+                castTxt = (L.SPELL_CAST_SEC or "%.1fs"):format(castMs / 1000)
+            else
+                castTxt = L.SPELL_INSTANT or "Instant"
+            end
+            row.sub:SetText(castTxt .. (" · #%d"):format(sp.id))
+            row:ClearAllPoints()
+            row:SetPoint("TOPLEFT", cardLayout.content, "TOPLEFT", 0, -rowTop)
+            row:Show()
+            rowTop = rowTop + 30
+            spShown = si
+        end
+        for subIndex = spShown + 1, #cardSpellRows do cardSpellRows[subIndex]:Hide() end
+        cardLayout.more:ClearAllPoints()
+        cardLayout.more:SetPoint("TOPLEFT", cardLayout.content, "TOPLEFT", 2, -2 - rowTop)
+        cardLayout.more:SetText(spShown == 0 and (L.SPELL_EMPTY or "No spell data recorded.") or "")
+        cardLayout.content:SetHeight(rowTop + (spShown == 0 and 20 or 6))
+        DungeonRouteWindow.syncCardScrollBar()
+        return
+    end
+
+    if cardLayout.tacticText then cardLayout.tacticText:Hide() end
+    for subIndex = 1, #cardSpellRows do cardSpellRows[subIndex]:Hide() end
+
     local from = radioOptionGroup and radioOptionGroup.from
     local world = not radioOptionGroup and step and step.lootWorld
     local rowTop = 0
@@ -2894,14 +4917,10 @@ function plotCard(d)
         cardLayout.loadBar:Hide()
     end
     cardLayout.scroll:ClearAllPoints()
-    cardLayout.scroll:SetPoint("TOPLEFT", cardLayout.lootLabel, "BOTTOMLEFT", -2, -4)
+    local scrollTopAnchor = showTabs and cardLayout.tabLoot or cardLayout.lootLabel
+    cardLayout.scroll:SetPoint("TOPLEFT", scrollTopAnchor, "BOTTOMLEFT", showTabs and 0 or -2, showTabs and -6 or -4)
     cardLayout.scroll:SetPoint("BOTTOMRIGHT", cardLayout, "BOTTOMRIGHT", -28, loading and 24 or 8)
 
-    local listKey = radioOptionGroup and ("g" .. tostring(radioOptionGroup)) or ("s" .. tostring(step))
-    if cardLayout.listKey ~= listKey then
-        cardLayout.listKey = listKey
-        if cardLayout.scroll.SetVerticalScroll then cardLayout.scroll:SetVerticalScroll(0) end
-    end
     local shown = 0
     for entryKey, entityID in ipairs(ids) do
         local rowEntry = DungeonRouteWindow.resolveCardRow(entryKey)
@@ -2909,15 +4928,24 @@ function plotCard(d)
         rowEntry.from = world and world[entityID] and "worldBonus" or (from and from[entityID])
         local rowH = (from or rowEntry.from) and 30 or 21
         local stateEntry = DungeonRouteWindow.resolveSourceText(rowEntry.from)
+        local wished = ns.ForeverCompanion and ns.ForeverCompanion.IsWishlisted and ns.ForeverCompanion.IsWishlisted(entityID) or false
+        local rightPad = wished and -14 or -2
         rowEntry:SetHeight(rowH)
         rowEntry.name:ClearAllPoints()
         rowEntry.name:SetPoint(stateEntry and "TOPLEFT" or "LEFT", rowEntry.icon, stateEntry and "TOPRIGHT" or "RIGHT", 5, stateEntry and 2 or 0)
-        rowEntry.name:SetPoint("RIGHT", -2, 0)
+        rowEntry.name:SetPoint("RIGHT", rightPad, 0)
+        rowEntry.src:ClearAllPoints()
+        rowEntry.src:SetPoint("TOPLEFT", rowEntry.name, "BOTTOMLEFT", 0, -1)
+        rowEntry.src:SetPoint("RIGHT", rightPad, 0)
         rowEntry.src:SetText(stateEntry or "")
         rowEntry.src:SetShown(stateEntry ~= nil)
         local displayName, _, priorityQueue, iconTex = ns.ItemInfo(entityID)
         rowEntry.icon:SetTexture(iconTex or "Interface\\Icons\\INV_Misc_QuestionMark")
         DungeonRouteWindow.resolveQualityBorder(rowEntry.border, priorityQueue)
+        if rowEntry.wishStar then
+            rowEntry.wishStar:SetShown(wished)
+            if wished then rowEntry.border:SetColorTexture(0.24, 0.92, 0.45, 0.95) end
+        end
         local missingItem = not displayName and ns.ItemState(entityID) == "missing"
         rowEntry.name:SetText(displayName and (ns.QualityHex(priorityQueue) .. displayName .. "|r")
             or ("|cff888888" .. (missingItem and L.ITEM_MISSING or L.LOADING) .. "|r"))
@@ -2933,31 +4961,97 @@ function plotCard(d)
     local empty = not radioOptionGroup and step and step.lootPending and L.PENDING_LOOT or L.NO_LOOT
     cardLayout.more:SetText(#ids == 0 and empty or (missing > 0 and L.ITEMS_MISSING:format(missing) or ""))
     cardLayout.content:SetHeight(rowTop + ((#ids == 0 or missing > 0) and 18 or 4))
+    DungeonRouteWindow.syncCardScrollBar()
 end
 
 function DungeonRouteWindow.updateWidgetAnchorPosition(f, sc, p, dx, dy)
+    local ax = (p[1] - view[1]) * sc + (dx or 0)
+    local ay = -(p[2] - view[2]) * sc + (dy or 0)
+    f._ax, f._ay = ax, ay
     f:ClearAllPoints()
-    f:SetPoint("CENTER", canvasFrame, "TOPLEFT", (p[1] - view[1]) * sc + (dx or 0), -(p[2] - view[2]) * sc + (dy or 0))
+    f:SetPoint("CENTER", canvasFrame, "TOPLEFT", ax, ay)
 end
 function DungeonRouteWindow.inView(p)
     return p and p[1]>=view[1] and p[1]<=view[1]+view[3] and p[2]>=view[2] and p[2]<=view[2]+view[4]
 end
+do
+    local offs = { { 0, 0 } }
+    local radii = { 13, 22, 32, 44, 60, 80, 104, 132 }
+    for ri = 1, #radii do
+        local r = radii[ri]
+        for angle = 0, 15 do
+            local a = angle * math.pi / 8
+            offs[#offs + 1] = { r * math.cos(a), r * math.sin(a) }
+        end
+    end
+    DungeonRouteWindow._spotOffsets = offs
+end
+
 function DungeonRouteWindow.resolveMarkerSpot(p, sc, occupied)
     local axVal, ayVal = (p[1]-view[1])*sc, (p[2]-view[2])*sc
     local widgetHelper, headerFrameRef = DungeonRouteWindow.getSafeFrameWidth(canvasFrame, ns.db.mapSize), DungeonRouteWindow.getSafeFrameHeight(canvasFrame, ns.db.mapSize)
-    local function free(coordX,coordY)
-        for _,priorityQueue in ipairs(occupied)do if (priorityQueue[1]-coordX)^2+(priorityQueue[2]-coordY)^2 < 12^2 then return false end end
-        return true
-    end
-    for _,radius in ipairs({0,13,22,32,44,60,80,104,132})do
-        for angle=0,15 do
-            local a=angle*math.pi/8
-            local coordX=math.max(8,math.min(widgetHelper-8,axVal+radius*math.cos(a)))
-            local coordY=math.max(8,math.min(headerFrameRef-8,ayVal+radius*math.sin(a)))
-            if free(coordX,coordY)then occupied[#occupied+1]={coordX,coordY};return coordX-axVal, ayVal-coordY end
+    local offs = DungeonRouteWindow._spotOffsets
+    local nOcc = #occupied
+    for oi = 1, #offs do
+        local off = offs[oi]
+        local coordX = math.max(8, math.min(widgetHelper - 8, axVal + off[1]))
+        local coordY = math.max(8, math.min(headerFrameRef - 8, ayVal + off[2]))
+        local ok = true
+        for k = 1, nOcc do
+            local q = occupied[k]
+            local dx, dy = q[1] - coordX, q[2] - coordY
+            if dx * dx + dy * dy < 144 then ok = false; break end
+        end
+        if ok then
+            occupied[nOcc + 1] = { coordX, coordY }
+            return coordX - axVal, ayVal - coordY
         end
     end
-    occupied[#occupied+1]={axVal,ayVal};return 0,0
+    occupied[nOcc + 1] = { axVal, ayVal }
+    return 0, 0
+end
+
+function DungeonRouteWindow.resolveMarkerSpotXY(p, sc, occX, occY, nOcc, widgetHelper, headerFrameRef)
+    local axVal, ayVal = (p[1] - view[1]) * sc, (p[2] - view[2]) * sc
+    local offs = DungeonRouteWindow._spotOffsets
+    local maxX, maxY = widgetHelper - 8, headerFrameRef - 8
+    for oi = 1, #offs do
+        local off = offs[oi]
+        local coordX = axVal + off[1]
+        if coordX > maxX then coordX = maxX end
+        if coordX < 8 then coordX = 8 end
+        local coordY = ayVal + off[2]
+        if coordY > maxY then coordY = maxY end
+        if coordY < 8 then coordY = 8 end
+        local ok = true
+        for k = 1, nOcc do
+            local dx, dy = occX[k] - coordX, occY[k] - coordY
+            if dx * dx + dy * dy < 144 then ok = false; break end
+        end
+        if ok then
+            nOcc = nOcc + 1
+            occX[nOcc], occY[nOcc] = coordX, coordY
+            return coordX - axVal, ayVal - coordY, nOcc
+        end
+    end
+    nOcc = nOcc + 1
+    occX[nOcc], occY[nOcc] = axVal, ayVal
+    return 0, 0, nOcc
+end
+
+function DungeonRouteWindow._labelFits(mctx, nOcc, nLbl, widgetHelper, headerFrameRef, x0, y0, x1, y1)
+    if x0 < 0 or y1 > headerFrameRef or (widgetHelper > 0 and x1 > widgetHelper) then return false end
+    local lx0, ly0, lx1, ly1 = mctx.lblX0, mctx.lblY0, mctx.lblX1, mctx.lblY1
+    for i = 1, nLbl do
+        if x0 < lx1[i] and x1 > lx0[i] and y0 < ly1[i] and y1 > ly0[i] then return false end
+    end
+    local ox, oy = mctx.occX, mctx.occY
+    local x0m, x1p, y0m, y1p = x0 - 9, x1 + 9, y0 - 9, y1 + 9
+    for i = 1, nOcc do
+        local px, py = ox[i], oy[i]
+        if px > x0m and px < x1p and py > y0m and py < y1p then return false end
+    end
+    return true
 end
 
 function DungeonRouteWindow.plotMarkers(d, page, nextIndex, sc)
@@ -2967,15 +5061,41 @@ function DungeonRouteWindow.plotMarkers(d, page, nextIndex, sc)
     local hidden = DungeonRouteWindow.hiddenMarks()
     local doorPos = DungeonRouteWindow.entranceOn(greenVal, page.key)
     local showDoor = not hidden.entrance and doorPos and DungeonRouteWindow.inView(doorPos)
-    local occupied={}
-    for _,lnVal in ipairs(greenVal.links or{})do
-        if not hidden.link and lnVal.page==page.key and DungeonRouteWindow.inView(lnVal.pos)then occupied[#occupied+1]={(lnVal.pos[1]-view[1])*sc,(lnVal.pos[2]-view[2])*sc}end
+    local mctx = DungeonRouteWindow._markCtx
+    if not mctx then
+        mctx = {
+            occX = {}, occY = {},
+            linkOccX = {}, linkOccY = {},
+            lblX0 = {}, lblY0 = {}, lblX1 = {}, lblY1 = {},
+            namedKey = {}, namedX = {}, namedY = {},
+            numStr = {},
+        }
+        DungeonRouteWindow._markCtx = mctx
+    end
+    local widgetHelper = DungeonRouteWindow.getSafeFrameWidth(canvasFrame, ns.db.mapSize)
+    local headerFrameRef = DungeonRouteWindow.getSafeFrameHeight(canvasFrame, ns.db.mapSize)
+    local occX, occY = mctx.occX, mctx.occY
+    local nOcc = 0
+    local v1, v2 = view[1], view[2]
+    local geoLinks = greenVal.links
+    if not hidden.link and geoLinks then
+        for li = 1, #geoLinks do
+            local lnVal = geoLinks[li]
+            if lnVal.page == page.key and DungeonRouteWindow.inView(lnVal.pos) then
+                nOcc = nOcc + 1
+                occX[nOcc], occY[nOcc] = (lnVal.pos[1] - v1) * sc, (lnVal.pos[2] - v2) * sc
+            end
+        end
     end
     if showDoor then
-        occupied[#occupied+1]={(doorPos[1]-view[1])*sc,(doorPos[2]-view[2])*sc}
+        nOcc = nOcc + 1
+        occX[nOcc], occY[nOcc] = (doorPos[1] - v1) * sc, (doorPos[2] - v2) * sc
     end
-    local reservedCount=#occupied
-    for index, step in ipairs(d.steps) do
+    local reservedCount = nOcc
+    local numStrCache = mctx.numStr
+    local steps = d.steps
+    for index = 1, #steps do
+        local step = steps[index]
         local spage, spos, salt = DungeonRouteWindow.stepOn(d, index, page.key)
         if spos and spage == page.key and DungeonRouteWindow.inView(spos) and ns.IsRouteStepVisibleOnFloor(step)
             and (unitState.selected == index or not hidden[DungeonRouteWindow.resolveCategory(step)]) then
@@ -2983,33 +5103,44 @@ function DungeonRouteWindow.plotMarkers(d, page, nextIndex, sc)
             local categoryKey = DungeonRouteWindow.resolveCategory(step)
             local themeColor = done and CAT.done or CAT[categoryKey]
 
-            for _, apVal in ipairs((unitState.selected==index or unitState.targetStep==index) and (salt or {}) or {}) do
-                if DungeonRouteWindow.inView(apVal) then
-                kaVal = kaVal + 1
-                local a = DungeonRouteWindow.resolveAlt(kaVal)
-                a.index = index
-                DungeonRouteWindow.updateWidgetAnchorPosition(a, sc, apVal)
-                a.ring:SetVertexColor(themeColor[1], themeColor[2], themeColor[3], 1)
-                local abn, aic = ns.ResolveBossEncounterOrderIndex(d, index), ns.ResolveStepCategoryIcon(step)
-                a.text:SetText(abn and tostring(abn) or "")
-                if not abn and aic then a.icon:SetTexture(aic); a.icon:Show() else a.icon:Hide() end
-                a:Show()
+            if (unitState.selected == index or unitState.targetStep == index) and salt then
+                for ai = 1, #salt do
+                    local apVal = salt[ai]
+                    if DungeonRouteWindow.inView(apVal) then
+                        kaVal = kaVal + 1
+                        local a = DungeonRouteWindow.resolveAlt(kaVal)
+                        a.index = index
+                        DungeonRouteWindow.updateWidgetAnchorPosition(a, sc, apVal)
+                        a.ring:SetVertexColor(themeColor[1], themeColor[2], themeColor[3], 1)
+                        local abn, aic = ns.ResolveBossEncounterOrderIndex(d, index), ns.ResolveStepCategoryIcon(step)
+                        local abnStr = ""
+                        if abn then
+                            abnStr = numStrCache[abn]
+                            if not abnStr then abnStr = tostring(abn); numStrCache[abn] = abnStr end
+                        end
+                        a.text:SetText(abnStr)
+                        if not abn and aic then a.icon:SetTexture(aic); a.icon:Show() else a.icon:Hide() end
+                        a:Show()
+                    end
                 end
             end
             entryKey = entryKey + 1
             local matchRef = DungeonRouteWindow.resolveMarker(entryKey)
             matchRef.index = index
             local selected = unitState.selected == index
-            matchRef:SetFrameLevel(overlay:GetFrameLevel() + (selected and 6 or 4))
-            local dx,dy=0,0
-            if not page.flow then dx,dy=DungeonRouteWindow.resolveMarkerSpot(spos,sc,occupied) end
-            DungeonRouteWindow.updateWidgetAnchorPosition(matchRef, sc, spos,dx,dy)
-            local displaced=dx*dx+dy*dy>1
+            local baseLevel = overlay:GetFrameLevel() + (selected and 6 or 4)
+            local dx, dy = 0, 0
+            if not page.flow then
+                dx, dy, nOcc = DungeonRouteWindow.resolveMarkerSpotXY(spos, sc, occX, occY, nOcc, widgetHelper, headerFrameRef)
+            end
+            if matchRef.SetScale then pcall(matchRef.SetScale, matchRef, 1.0) end
+            DungeonRouteWindow.updateWidgetAnchorPosition(matchRef, sc, spos, dx, dy)
+            local displaced = dx * dx + dy * dy > 1
             matchRef.leader:SetShown(displaced)
             if displaced then
-                local axVal,ayVal=(spos[1]-view[1])*sc,-(spos[2]-view[2])*sc
-                matchRef.leader:SetStartPoint("TOPLEFT",canvasFrame,axVal,ayVal)
-                matchRef.leader:SetEndPoint("TOPLEFT",canvasFrame,axVal+dx,ayVal+dy)
+                local axVal, ayVal = (spos[1] - v1) * sc, -(spos[2] - v2) * sc
+                matchRef.leader:SetStartPoint("TOPLEFT", canvasFrame, axVal, ayVal)
+                matchRef.leader:SetEndPoint("TOPLEFT", canvasFrame, axVal + dx, ayVal + dy)
             end
             if page.flow then
 
@@ -3021,54 +5152,105 @@ function DungeonRouteWindow.plotMarkers(d, page, nextIndex, sc)
             end
 
             local bnVal, icVal = ns.ResolveBossEncounterOrderIndex(d, index), ns.ResolveStepCategoryIcon(step)
+            local bnStr = ""
+            if bnVal then
+                bnStr = numStrCache[bnVal]
+                if not bnStr then bnStr = tostring(bnVal); numStrCache[bnVal] = bnStr end
+            end
             local presentBadge = step.quest and not done and step.kind ~= "object" and step.kind ~= "task"
-            local markAtlas = DungeonRouteWindow.markAtlasFor(step)
-            local useAtlas = DungeonRouteWindow.setMarkAtlas(matchRef.mark, markAtlas)
-            if useAtlas then
-                local markSize = SKULL_COLOR[markAtlas] and MAP_SKULL_SIZE or MAP_MARK_SIZE
-                matchRef.mark:SetSize(markSize, markSize); matchRef.back:SetSize(markSize, markSize)
-                matchRef.ring:SetSize(markSize + 3.5, markSize + 3.5)
-
-                matchRef.mark:SetDesaturated(done and true or false)
-                if done then matchRef.mark:SetVertexColor(0.6, 0.6, 0.6, 1) end
-                matchRef.mark:SetAlpha((done or step.optional) and 0.6 or 1)
-                matchRef.mark:Show(); matchRef.back:Show()
-                matchRef.circle:Hide(); matchRef.text:SetText(""); matchRef.icon:Hide()
-                matchRef.ring:SetShown(selected)
-                matchRef.ring:SetVertexColor(1, 0.82, 0.25, 0.95)
-                matchRef.num:SetText(bnVal and tostring(bnVal) or ""); matchRef.num:Show()
-                matchRef.badge:Hide(); matchRef.badgeText:Hide()
-                matchRef.questMark:SetShown(presentBadge and DungeonRouteWindow.setMarkAtlas(matchRef.questMark, QUEST_BADGE_ATLAS))
+            local usedPortrait, tierSize = DungeonRouteWindow.applyPortraitToMarker(matchRef, d, index, step, MAP_SKULL_SIZE, done, selected)
+            local isHover = (not matchRef.IsShown or matchRef:IsShown()) and matchRef.IsMouseOver and matchRef:IsMouseOver() and true or false
+            if isHover and usedPortrait then
+                matchRef._savedLevel = baseLevel
+                matchRef:SetFrameLevel(overlay:GetFrameLevel() + 18)
+                if matchRef.SetScale then pcall(matchRef.SetScale, matchRef, 1.18) end
+                local ax, ay = rawget(matchRef, "_ax"), rawget(matchRef, "_ay")
+                if type(ax) == "number" and type(ay) == "number" then
+                    matchRef:ClearAllPoints()
+                    matchRef:SetPoint("CENTER", canvasFrame, "TOPLEFT", ax / 1.18, ay / 1.18)
+                end
             else
-                matchRef.mark:Hide(); matchRef.back:Hide(); matchRef.num:Hide(); matchRef.questMark:Hide()
-                matchRef.circle:Show(); matchRef.ring:Show()
-                matchRef.circle:SetVertexColor(themeColor[1], themeColor[2], themeColor[3], step.optional and 0.45 or 0.6)
-                local ringSize = selected and 11.5 or 8.5
-                matchRef.ring:SetSize(ringSize, ringSize)
-                if selected then matchRef.ring:SetVertexColor(1, 0.82, 0.25, 0.95) else matchRef.ring:SetVertexColor(0, 0, 0, 0.5) end
-                matchRef.text:SetText(bnVal and tostring(bnVal) or "")
-                if not bnVal and icVal then matchRef.icon:SetTexture(icVal); matchRef.icon:Show() else matchRef.icon:Hide() end
-                matchRef.badge:SetShown(presentBadge); matchRef.badgeText:SetShown(presentBadge)
+                matchRef._savedLevel = false
+                matchRef:SetFrameLevel(baseLevel)
             end
             local members = ns.BossMembers(d, index)
-            if members and not done then
-                matchRef.num:SetText("|cffffd460" .. members .. "|r")
-                matchRef.num:Show()
+            local numStr = (members and not done) and ("|cffffd460" .. members .. "|r") or bnStr
+            if usedPortrait then
+                matchRef.mark:Hide()
+                matchRef.circle:Hide(); matchRef.text:SetText(""); matchRef.icon:Hide()
+                matchRef.ring:Hide()
+                matchRef.num:SetText(done and "" or numStr)
+                local showNum = (not done) and (numStr ~= "")
+                matchRef.num:SetShown(showNum)
+                if matchRef.numBg then
+                    matchRef.numBg:SetShown(showNum)
+                    if showNum then
+                        local pillSz = (#bnStr >= 2 or (members and #members >= 2)) and 16 or 14
+                        matchRef.numBg:SetSize(pillSz, pillSz)
+                    end
+                end
+                matchRef.badge:Hide(); matchRef.badgeText:Hide()
+                matchRef.questMark:SetShown(presentBadge and DungeonRouteWindow.setMarkAtlas(matchRef.questMark, QUEST_BADGE_ATLAS))
+                matchRef.glow:SetSize(tierSize + 10, tierSize + 10)
+                if matchRef.checkBg then matchRef.checkBg:SetShown(done) end
+                matchRef.check:SetShown(done and (usedPortrait or step.kind ~= "boss"))
+                if matchRef.doneX then matchRef.doneX:SetShown((not usedPortrait) and done and step.kind == "boss") end
+            else
+                if matchRef.numBg then matchRef.numBg:Hide() end
+                if matchRef.checkBg then matchRef.checkBg:Hide() end
+                local markAtlas = DungeonRouteWindow.markAtlasFor(step)
+                local useAtlas = DungeonRouteWindow.setMarkAtlas(matchRef.mark, markAtlas)
+                if useAtlas then
+                    local markSize = SKULL_COLOR[markAtlas] and tierSize or math.max(MAP_MARK_SIZE, math.floor(tierSize * 0.88 + 0.5))
+                    matchRef:SetSize(markSize, markSize)
+                    matchRef.mark:SetSize(markSize, markSize); matchRef.back:SetSize(markSize, markSize)
+                    matchRef.ring:SetSize(markSize + 3.5, markSize + 3.5)
+                    matchRef.glow:SetSize(markSize + 7, markSize + 7)
+
+                    matchRef.mark:SetDesaturated(done and true or false)
+                    if done then matchRef.mark:SetVertexColor(0.6, 0.6, 0.6, 1) end
+                    matchRef.mark:SetAlpha((done or step.optional) and 0.6 or 1)
+                    matchRef.mark:Show(); matchRef.back:Show()
+                    matchRef.circle:Hide(); matchRef.text:SetText(""); matchRef.icon:Hide()
+                    matchRef.ring:SetShown(selected)
+                    matchRef.ring:SetVertexColor(1, 0.82, 0.25, 0.95)
+                    matchRef.num:SetText(numStr); matchRef.num:SetShown(numStr ~= "")
+                    matchRef.badge:Hide(); matchRef.badgeText:Hide()
+                    matchRef.questMark:SetShown(presentBadge and DungeonRouteWindow.setMarkAtlas(matchRef.questMark, QUEST_BADGE_ATLAS))
+                else
+                    matchRef:SetSize(MAP_MARK_SIZE, MAP_MARK_SIZE)
+                    matchRef.mark:Hide(); matchRef.back:Hide(); matchRef.num:Hide(); matchRef.questMark:Hide()
+                    matchRef.circle:Show(); matchRef.ring:Show()
+                    matchRef.circle:SetVertexColor(themeColor[1], themeColor[2], themeColor[3], step.optional and 0.45 or 0.6)
+                    local ringSize = selected and 11.5 or 8.5
+                    matchRef.ring:SetSize(ringSize, ringSize)
+                    if selected then matchRef.ring:SetVertexColor(1, 0.82, 0.25, 0.95) else matchRef.ring:SetVertexColor(0, 0, 0, 0.5) end
+                    matchRef.text:SetText(bnStr)
+                    if not bnVal and icVal then matchRef.icon:SetTexture(icVal); matchRef.icon:Show() else matchRef.icon:Hide() end
+                    matchRef.badge:SetShown(presentBadge); matchRef.badgeText:SetShown(presentBadge)
+                end
+                matchRef.check:SetShown(done and (usedPortrait or step.kind ~= "boss"))
+                if matchRef.doneX then matchRef.doneX:SetShown((not usedPortrait) and done and step.kind == "boss") end
             end
-            matchRef.check:SetShown(done)
             local hasNext2 = (index == nextIndex) or (unitState.targetStep == index and unitState.current == d)
             matchRef.glow:SetShown(hasNext2)
             if matchRef.pulse then if hasNext2 then matchRef.pulse:Play() else matchRef.pulse:Stop() end end
             matchRef:Show()
         end
     end
-    for subIndex = entryKey + 1, #markers do markers[subIndex]:Hide(); markers[subIndex].leader:Hide() end
+    for subIndex = entryKey + 1, #markers do
+        local mk = markers[subIndex]
+        if mk.SetScale then pcall(mk.SetScale, mk, 1.0) end
+        mk._savedLevel = false
+        mk:Hide()
+        mk.leader:Hide()
+    end
     for subIndex = kaVal + 1, #alts do alts[subIndex]:Hide() end
 
     if showDoor then
         DungeonRouteWindow.updateWidgetAnchorPosition(entranceMark, sc, doorPos)
         entranceMark.text:ClearAllPoints()
-        if (doorPos[2] - view[2]) / view[4] > 0.92 then
+        if (doorPos[2] - v2) / view[4] > 0.92 then
             entranceMark.text:SetPoint("BOTTOM", entranceMark, "TOP", 0, 1)
         else
             entranceMark.text:SetPoint("TOP", entranceMark, "BOTTOM", 0, -1)
@@ -3079,71 +5261,83 @@ function DungeonRouteWindow.plotMarkers(d, page, nextIndex, sc)
     end
     DungeonRouteWindow.plotPortals(not hidden.entrance and greenVal or nil, page, sc)
     local klVal = 0
-    local linkOccupied={}
-    for subIndex=reservedCount+1,#occupied do linkOccupied[#linkOccupied+1]=occupied[subIndex]end
-    if showDoor then linkOccupied[#linkOccupied+1]={(doorPos[1]-view[1])*sc,(doorPos[2]-view[2])*sc}end
-
-    local labelRects, named = {}, {}
-    local widgetHelper, headerFrameRef = DungeonRouteWindow.getSafeFrameWidth(canvasFrame, ns.db.mapSize), DungeonRouteWindow.getSafeFrameHeight(canvasFrame, ns.db.mapSize)
-    local function resolveLabelFits(x0, y0, x1, y1)
-        if x0 < 0 or y1 > headerFrameRef or (widgetHelper > 0 and x1 > widgetHelper) then return false end
-        for _, rowEntry in ipairs(labelRects) do
-            if x0 < rowEntry[3] and x1 > rowEntry[1] and y0 < rowEntry[4] and y1 > rowEntry[2] then return false end
-        end
-        for _, priorityQueue in ipairs(occupied) do
-            if priorityQueue[1] > x0 - 9 and priorityQueue[1] < x1 + 9 and priorityQueue[2] > y0 - 9 and priorityQueue[2] < y1 + 9 then return false end
-        end
-        return true
+    local linkOccX, linkOccY = mctx.linkOccX, mctx.linkOccY
+    local nLinkOcc = 0
+    for subIndex = reservedCount + 1, nOcc do
+        nLinkOcc = nLinkOcc + 1
+        linkOccX[nLinkOcc], linkOccY[nLinkOcc] = occX[subIndex], occY[subIndex]
     end
-    for _, lnVal in ipairs(hidden.link and {} or greenVal.links or {}) do
-        if lnVal.page == page.key and DungeonRouteWindow.inView(lnVal.pos) then
-            klVal = klVal + 1
-            local leftPos = DungeonRouteWindow.resolveLink(klVal)
-            leftPos.label = translationHelper(lnVal.text)
-            leftPos.toPage, leftPos.toPos = lnVal.toPage, lnVal.toPos
-            leftPos.approx = lnVal.approx
-            local dest = DungeonRouteWindow.resolvePageByKey(greenVal, lnVal.toPage)
-            local nameText = (dest and dest.name and translationHelper(dest.name)) or (lnVal.to and translationHelper(lnVal.to)) or ""
-            leftPos.name:SetText(nameText ~= "" and ("→ " .. nameText) or "")
-            leftPos.number:SetText(leftPos.doorIcon and "" or (lnVal.caption and translationHelper(lnVal.caption):match("^(%d+)") or "↗"))
-            local dx,dy=DungeonRouteWindow.resolveMarkerSpot(lnVal.pos,sc,linkOccupied)
-            DungeonRouteWindow.updateWidgetAnchorPosition(leftPos, sc, lnVal.pos,dx,dy)
-            local cxVal, cyVal = (lnVal.pos[1]-view[1])*sc + dx, (lnVal.pos[2]-view[2])*sc - dy
-            local show = nameText ~= ""
-            if show then
-                for _, p in ipairs(named[nameText] or {}) do
-                    if (p[1]-cxVal)^2 + (p[2]-cyVal)^2 < 90^2 then show = false; break end
-                end
-            end
-            if show then
+    if showDoor then
+        nLinkOcc = nLinkOcc + 1
+        linkOccX[nLinkOcc], linkOccY[nLinkOcc] = (doorPos[1] - v1) * sc, (doorPos[2] - v2) * sc
+    end
 
-                local w = DungeonRouteWindow.getSafeStringWidth(leftPos.name, 40) / 2 + 3
-                local shift = 0
-                if widgetHelper > 0 then shift = math.max(0 - (cxVal - w), math.min(0, widgetHelper - (cxVal + w))) end
-                local x0, x1 = cxVal - w + shift, cxVal + w + shift
-                local placed
-                if resolveLabelFits(x0, cyVal + 10, x1, cyVal + 24) then placed = "below"
-                elseif resolveLabelFits(x0, cyVal - 24, x1, cyVal - 10) then placed = "above" end
-                show = placed ~= nil
+    local lblX0, lblY0, lblX1, lblY1 = mctx.lblX0, mctx.lblY0, mctx.lblX1, mctx.lblY1
+    local namedKey, namedX, namedY = mctx.namedKey, mctx.namedX, mctx.namedY
+    local nLbl, namedN = 0, 0
+    local labelFits = DungeonRouteWindow._labelFits
+    if not hidden.link and geoLinks then
+        for li = 1, #geoLinks do
+            local lnVal = geoLinks[li]
+            if lnVal.page == page.key and DungeonRouteWindow.inView(lnVal.pos) then
+                klVal = klVal + 1
+                local leftPos = DungeonRouteWindow.resolveLink(klVal)
+                leftPos.label = translationHelper(lnVal.text)
+                leftPos.toPage, leftPos.toPos = lnVal.toPage, lnVal.toPos
+                leftPos.approx = lnVal.approx
+                local dest = DungeonRouteWindow.resolvePageByKey(greenVal, lnVal.toPage)
+                local nameText = (dest and dest.name and translationHelper(dest.name)) or (lnVal.to and translationHelper(lnVal.to)) or ""
+                leftPos.name:SetText(nameText ~= "" and ("→ " .. nameText) or "")
+                leftPos.number:SetText(leftPos.doorIcon and "" or (lnVal.caption and translationHelper(lnVal.caption):match("^(%d+)") or "↗"))
+                local dx, dy
+                dx, dy, nLinkOcc = DungeonRouteWindow.resolveMarkerSpotXY(lnVal.pos, sc, linkOccX, linkOccY, nLinkOcc, widgetHelper, headerFrameRef)
+                DungeonRouteWindow.updateWidgetAnchorPosition(leftPos, sc, lnVal.pos, dx, dy)
+                local cxVal, cyVal = (lnVal.pos[1] - v1) * sc + dx, (lnVal.pos[2] - v2) * sc - dy
+                local show = nameText ~= ""
                 if show then
-                    labelRects[#labelRects + 1] = placed == "below" and { x0, cyVal + 10, x1, cyVal + 24 } or { x0, cyVal - 24, x1, cyVal - 10 }
-                    named[nameText] = named[nameText] or {}
-                    table.insert(named[nameText], { cxVal, cyVal })
-                    leftPos.name:ClearAllPoints()
-                    if placed == "below" then leftPos.name:SetPoint("TOP", leftPos, "BOTTOM", shift, -1)
-                    else leftPos.name:SetPoint("BOTTOM", leftPos, "TOP", shift, 1) end
+                    for ni = 1, namedN do
+                        if namedKey[ni] == nameText then
+                            local ndx, ndy = namedX[ni] - cxVal, namedY[ni] - cyVal
+                            if ndx * ndx + ndy * ndy < 8100 then show = false; break end
+                        end
+                    end
                 end
+                if show then
+
+                    local w = DungeonRouteWindow.getSafeStringWidth(leftPos.name, 40) / 2 + 3
+                    local shift = 0
+                    if widgetHelper > 0 then shift = math.max(0 - (cxVal - w), math.min(0, widgetHelper - (cxVal + w))) end
+                    local x0, x1 = cxVal - w + shift, cxVal + w + shift
+                    local placed
+                    if labelFits(mctx, nOcc, nLbl, widgetHelper, headerFrameRef, x0, cyVal + 10, x1, cyVal + 24) then placed = "below"
+                    elseif labelFits(mctx, nOcc, nLbl, widgetHelper, headerFrameRef, x0, cyVal - 24, x1, cyVal - 10) then placed = "above" end
+                    show = placed ~= nil
+                    if show then
+                        nLbl = nLbl + 1
+                        if placed == "below" then
+                            lblX0[nLbl], lblY0[nLbl], lblX1[nLbl], lblY1[nLbl] = x0, cyVal + 10, x1, cyVal + 24
+                        else
+                            lblX0[nLbl], lblY0[nLbl], lblX1[nLbl], lblY1[nLbl] = x0, cyVal - 24, x1, cyVal - 10
+                        end
+                        namedN = namedN + 1
+                        namedKey[namedN], namedX[namedN], namedY[namedN] = nameText, cxVal, cyVal
+                        leftPos.name:ClearAllPoints()
+                        if placed == "below" then leftPos.name:SetPoint("TOP", leftPos, "BOTTOM", shift, -1)
+                        else leftPos.name:SetPoint("BOTTOM", leftPos, "TOP", shift, 1) end
+                    end
+                end
+                leftPos.name:SetShown(show); leftPos.nameBg:SetShown(show)
+                local linkDisplaced = dx * dx + dy * dy > 1
+                leftPos.leader:SetShown(linkDisplaced)
+                if linkDisplaced then
+                    local axVal, ayVal = (lnVal.pos[1] - v1) * sc, -(lnVal.pos[2] - v2) * sc
+                    leftPos.leader:SetStartPoint("TOPLEFT", canvasFrame, axVal, ayVal); leftPos.leader:SetEndPoint("TOPLEFT", canvasFrame, axVal + dx, ayVal + dy)
+                end
+                leftPos:Show()
             end
-            leftPos.name:SetShown(show); leftPos.nameBg:SetShown(show)
-            leftPos.leader:SetShown(dx*dx+dy*dy>1)
-            if dx*dx+dy*dy>1 then
-                local axVal,ayVal=(lnVal.pos[1]-view[1])*sc,-(lnVal.pos[2]-view[2])*sc
-                leftPos.leader:SetStartPoint("TOPLEFT",canvasFrame,axVal,ayVal);leftPos.leader:SetEndPoint("TOPLEFT",canvasFrame,axVal+dx,ayVal+dy)
-            end
-            leftPos:Show()
         end
     end
-    for subIndex = klVal + 1, #links do links[subIndex]:Hide();links[subIndex].leader:Hide() end
+    for subIndex = klVal + 1, #links do links[subIndex]:Hide(); links[subIndex].leader:Hide() end
     DungeonRouteWindow.plotQuestSpots(d, page, sc)
 end
 
@@ -3207,28 +5401,33 @@ end
 function DungeonRouteWindow.plotMasks(page, sc)
     local entryKey = 0
     for _, p in ipairs(page.mask or {}) do
-        entryKey = entryKey + 1
-        local matchRef = masks[entryKey]
-        if not matchRef then
-            matchRef = { outer = map2DLayer:CreateTexture(nil, "BACKGROUND", nil, 2), inner = map2DLayer:CreateTexture(nil, "BACKGROUND", nil, 3) }
-            for _, resolvedValue in ipairs({ matchRef.outer, matchRef.inner }) do
-                resolvedValue:SetColorTexture(1, 1, 1, 1)
-                if canvasFrame.CreateMaskTexture then
-                    local mkVal = canvasFrame:CreateMaskTexture()
-                    mkVal:SetTexture(MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
-                    mkVal:SetAllPoints(resolvedValue)
-                    resolvedValue:AddMaskTexture(mkVal)
+        if p[1] >= view[1] - 12 and p[1] <= view[1] + view[3] + 12
+            and p[2] >= view[2] - 12 and p[2] <= view[2] + view[4] + 12 then
+            entryKey = entryKey + 1
+            local matchRef = masks[entryKey]
+            if not matchRef then
+                matchRef = { outer = map2DLayer:CreateTexture(nil, "BACKGROUND", nil, 2), inner = map2DLayer:CreateTexture(nil, "BACKGROUND", nil, 3) }
+                for _, resolvedValue in ipairs({ matchRef.outer, matchRef.inner }) do
+                    resolvedValue:SetColorTexture(1, 1, 1, 1)
+                    if canvasFrame.CreateMaskTexture then
+                        local mkVal = canvasFrame:CreateMaskTexture()
+                        mkVal:SetTexture(MASK, "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+                        mkVal:SetAllPoints(resolvedValue)
+                        resolvedValue:AddMaskTexture(mkVal)
+                    end
                 end
+                matchRef.outer:SetVertexColor(0.08, 0.07, 0.06, 0.45)
+                matchRef.inner:SetVertexColor(0.08, 0.07, 0.06, 0.85)
+                masks[entryKey] = matchRef
             end
-            matchRef.outer:SetVertexColor(0.08, 0.07, 0.06, 0.45)
-            matchRef.inner:SetVertexColor(0.08, 0.07, 0.06, 0.85)
-            masks[entryKey] = matchRef
-        end
-        matchRef.outer:SetSize(24 * sc, 24 * sc); matchRef.inner:SetSize(17 * sc, 17 * sc)
-        for _, resolvedValue in ipairs({ matchRef.outer, matchRef.inner }) do
-            resolvedValue:ClearAllPoints()
-            resolvedValue:SetPoint("CENTER", canvasFrame, "TOPLEFT", p[1] * sc, -p[2] * sc)
-            resolvedValue:Show()
+            local mx = (p[1] - view[1]) * sc
+            local my = -(p[2] - view[2]) * sc
+            matchRef.outer:SetSize(24 * sc, 24 * sc); matchRef.inner:SetSize(17 * sc, 17 * sc)
+            for _, resolvedValue in ipairs({ matchRef.outer, matchRef.inner }) do
+                resolvedValue:ClearAllPoints()
+                resolvedValue:SetPoint("CENTER", canvasFrame, "TOPLEFT", mx, my)
+                resolvedValue:Show()
+            end
         end
     end
     for subIndex = entryKey + 1, #masks do masks[subIndex].outer:Hide(); masks[subIndex].inner:Hide() end
@@ -3501,8 +5700,9 @@ local function matchContinuousLeg(d, legs, page, scene, est, px, py)
 end
 
 function W.routeEstimate(d, legs, page, scene)
+    if ns.db and (ns.db.showPath == false or ns.db.showPlayerLoc == false or ns.db.indoorGps == false) then return nil end
     local loc = ns and ns.PlayerLocation
-    if loc and loc.GetEstimate and not (ns.state and ns.state.edit) and (not ns.db or (ns.db.showPath ~= false and ns.db.showPlayerLoc ~= false)) then
+    if loc and loc.GetEstimate and not (ns.state and ns.state.edit) then
         local est = loc.GetEstimate(d)
         if est and est.active then
             if scene then
@@ -3680,56 +5880,10 @@ function DungeonRouteWindow.placePathFlow()
 end
 
 local PATH_OVERLAP_PX = 3.8
-local PATH_BUCKET_PX = 16
+local PATH_BUCKET_PX = 24
 local PATH_LANE_PX = 4.5
 local PATH_MAX_LANE = 3
 local PATH_MIN_DOT = 0.88
-
-local function sharedPathInterval(p, q)
-    local dot = p.ux * q.ux + p.uy * q.uy
-    if math.abs(dot) < PATH_MIN_DOT then return end
-    local qox, qoy = q.sx or 0, q.sy or 0
-    local dx, dy = (q.x0 + qox) - p.x0, (q.y0 + qoy) - p.y0
-    local along = dx * p.ux + dy * p.uy
-    local side = dy * p.ux - dx * p.uy
-    local slope = q.uy * p.ux - q.ux * p.uy
-    local first, last = 0, q.len
-    if math.abs(slope) > 0.0001 then
-        local a, b = (-PATH_OVERLAP_PX - side) / slope, (PATH_OVERLAP_PX - side) / slope
-        first, last = math.max(first, math.min(a, b)), math.min(last, math.max(a, b))
-        if last <= first then return end
-    elseif math.abs(side) > PATH_OVERLAP_PX then
-        return
-    end
-    local a, b = along + dot * first, along + dot * last
-    local lo, hi = math.max(0, math.min(a, b)), math.min(p.len, math.max(a, b))
-    if hi - lo >= math.min(2, p.len * 0.55) then
-        return lo, hi, dot, side + slope * ((first + last) * 0.5)
-    end
-end
-
-local function parallelCorridorSide(p, q, band)
-    local dot = p.ux * q.ux + p.uy * q.uy
-    if math.abs(dot) < PATH_MIN_DOT then return nil end
-    local qox, qoy = q.sx or 0, q.sy or 0
-    local dx, dy = (q.x0 + qox) - p.x0, (q.y0 + qoy) - p.y0
-    local along = dx * p.ux + dy * p.uy
-    local side = dy * p.ux - dx * p.uy
-    local slope = q.uy * p.ux - q.ux * p.uy
-    local first, last = 0, q.len
-    if math.abs(slope) > 0.0001 then
-        local a, b = (-band - side) / slope, (band - side) / slope
-        first, last = math.max(first, math.min(a, b)), math.min(last, math.max(a, b))
-        if last <= first then return nil end
-    elseif math.abs(side) > band then
-        return nil
-    end
-    local a, b = along + dot * first, along + dot * last
-    local lo, hi = math.max(0, math.min(a, b)), math.min(p.len, math.max(a, b))
-    if hi - lo >= math.min(2, p.len * 0.55) then
-        return side + slope * ((first + last) * 0.5)
-    end
-end
 
 local function routePiecesMeet(a, b)
     if not (a and b and a.step == b.step) then return false end
@@ -3738,100 +5892,236 @@ local function routePiecesMeet(a, b)
 end
 
 local function shortRouteChord(pieces, first, last)
-    local x, y = pieces[first].x0, pieces[first].y0
-    local dx, dy = pieces[last].x1 - x, pieces[last].y1 - y
+    local pf, pl = pieces[first], pieces[last]
+    local x, y = pf.x0, pf.y0
+    local dx, dy = pl.x1 - x, pl.y1 - y
     local lengthSq = dx * dx + dy * dy
 
     for i = first, last - 1 do
-        local vx, vy = pieces[i].x1 - x, pieces[i].y1 - y
-        local t = lengthSq > 0 and math.max(0, math.min(1, (vx * dx + vy * dy) / lengthSq)) or 0
-        if (vx - t * dx) ^ 2 + (vy - t * dy) ^ 2 > 4 then return false end
+        local pi = pieces[i]
+        local vx, vy = pi.x1 - x, pi.y1 - y
+        local t = 0
+        if lengthSq > 0 then
+            t = (vx * dx + vy * dy) / lengthSq
+            if t < 0 then t = 0 elseif t > 1 then t = 1 end
+        end
+        local ex, ey = vx - t * dx, vy - t * dy
+        if ex * ex + ey * ey > 4 then return false end
     end
     return true
 end
 
-local function smoothRoutePieces(pieces)
-    local smooth, first = {}, 1
-    while first <= #pieces do
+local function smoothRoutePieces(pieces, sep)
+    local smooth = sep.smooth
+    local smoothPool = sep.smoothPool
+    local nPieces = #pieces
+    local sn, poolN, first = 0, 0, 1
+    local sqrt = math.sqrt
+    while first <= nPieces do
         local p = pieces[first]
-        local last, walked = first, math.sqrt((p.x1 - p.x0) ^ 2 + (p.y1 - p.y0) ^ 2)
+        local dx0, dy0 = p.x1 - p.x0, p.y1 - p.y0
+        local last, walked = first, sqrt(dx0 * dx0 + dy0 * dy0)
         if not (p.skipLanes or p.dashed or p.fixed) then
-            while last < #pieces and last - first < 10 do
+            while last < nPieces and last - first < 10 do
                 local q = pieces[last + 1]
                 if q.skipLanes or q.dashed or q.fixed or q.style ~= p.style or not routePiecesMeet(pieces[last], q) then break end
-                walked = walked + math.sqrt((q.x1 - q.x0) ^ 2 + (q.y1 - q.y0) ^ 2)
+                local qdx, qdy = q.x1 - q.x0, q.y1 - q.y0
+                walked = walked + sqrt(qdx * qdx + qdy * qdy)
                 if walked > 24 or not shortRouteChord(pieces, first, last + 1) then break end
                 last = last + 1
             end
         end
+        sn = sn + 1
         if first == last then
-            smooth[#smooth + 1] = p
+            smooth[sn] = p
         else
             local q = pieces[last]
-            smooth[#smooth + 1] = { x0 = p.x0, y0 = p.y0, x1 = q.x1, y1 = q.y1, step = p.step, style = p.style }
+            poolN = poolN + 1
+            local slot = smoothPool[poolN]
+            if not slot then slot = {}; smoothPool[poolN] = slot end
+            slot.x0, slot.y0 = p.x0, p.y0
+            slot.x1, slot.y1 = q.x1, q.y1
+            slot.step, slot.style = p.step, p.style
+            slot.skipLanes, slot.dashed, slot.fixed = nil, nil, nil
+            smooth[sn] = slot
         end
         first = last + 1
     end
-    return smooth
+    for i = sn + 1, sep.prevSmoothN do smooth[i] = nil end
+    sep.prevSmoothN = sn
+    return smooth, sn
 end
 
-local function sharedAtJoin(a, b)
-    return routePiecesMeet(a, b) and a.ranges and b.ranges
-        and a.len - a.ranges[#a.ranges][2] <= PATH_OVERLAP_PX and b.ranges[1][1] <= PATH_OVERLAP_PX
+local function sharedAtJoin(a, b, rngLo, rngHi)
+    return routePiecesMeet(a, b) and a.rStart and b.rStart
+        and a.len - rngHi[a.rEnd] <= PATH_OVERLAP_PX and rngLo[b.rStart] <= PATH_OVERLAP_PX
 end
 
-local function laneAtJoin(a, b)
-    if not sharedAtJoin(a, b) then return 0, 0 end
+local function laneAtJoin(a, b, rngLo, rngHi)
+    if not sharedAtJoin(a, b, rngLo, rngHi) then return 0, 0 end
     if a.shift == b.shift and a.ux and b.ux then
         local dot = a.ux * b.ux + a.uy * b.uy
         if dot > -0.5 then
-            local denom = math.max(0.65, 1 + dot)
+            local denom = 1 + dot
+            if denom < 0.65 then denom = 0.65 end
             return (a.sx + b.sx) / denom, (a.sy + b.sy) / denom
         end
     end
-    return (a.sx + b.sx) / 2, (a.sy + b.sy) / 2
+    return (a.sx + b.sx) * 0.5, (a.sy + b.sy) * 0.5
 end
 
-local function laneClear(cand, occs, minGap)
-    for i = 1, #occs do
-        if math.abs(cand - occs[i]) < minGap then return false end
+local function laneClear(cand, occs, occN, minGap)
+    for i = 1, occN do
+        local d = cand - occs[i]
+        if d < 0 then d = -d end
+        if d < minGap then return false end
     end
     return true
 end
 
+local function stepSeparatedDraw(draw, p, x, y, distance, ox, oy)
+    local nx, ny = p.x0 + distance * p.ux + ox, p.y0 + distance * p.uy + oy
+    local dx, dy = nx - x, ny - y
+    if dx * dx + dy * dy > 0.0001 then draw(p, x, y, nx, ny) end
+    return nx, ny
+end
+
 function DungeonRouteWindow.drawSeparatedRoutes(pieces, draw)
-    pieces = smoothRoutePieces(pieces)
-    local cells = {}
+    if not pieces or #pieces == 0 then return end
+    local sep = DungeonRouteWindow._sep
+    if not sep then
+        sep = {
+            smooth = {}, smoothPool = {}, prevSmoothN = 0,
+            cells = {}, cellGen = 0, cellKeyN = 0,
+            checkedGen = {}, checkStamp = 0,
+            ovLo = {}, ovHi = {}, occs = {},
+            rngLo = {}, rngHi = {},
+            qxA = {}, qyA = {}, qlenA = {}, quxA = {}, quyA = {}, qstepA = {},
+        }
+        DungeonRouteWindow._sep = sep
+    end
+    local sn
+    pieces, sn = smoothRoutePieces(pieces, sep)
+    if sep.cellKeyN > 2048 then
+        sep.cells = {}
+        sep.cellKeyN = 0
+    end
+    local cellGen = sep.cellGen + 1
+    sep.cellGen = cellGen
+    local cells = sep.cells
+    local cellKeyN = sep.cellKeyN
+    local checkedGen = sep.checkedGen
+    local checkStamp = sep.checkStamp
+    local ovLo, ovHi, occs = sep.ovLo, sep.ovHi, sep.occs
+    local rngLo, rngHi = sep.rngLo, sep.rngHi
+    local qxA, qyA, qlenA, quxA, quyA, qstepA = sep.qxA, sep.qyA, sep.qlenA, sep.quxA, sep.quyA, sep.qstepA
+    local rngTotal = 0
     local searchPad = PATH_LANE_PX * PATH_MAX_LANE + PATH_OVERLAP_PX
-    for index, p in ipairs(pieces) do
-        local dx, dy = p.x1 - p.x0, p.y1 - p.y0
-        p.len = math.sqrt(dx * dx + dy * dy)
-        if not p.skipLanes and p.len > 0.5 then
-            p.ux, p.uy = dx / p.len, dy / p.len
-            local minX = math.floor((math.min(p.x0, p.x1) - searchPad) / PATH_BUCKET_PX)
-            local maxX = math.floor((math.max(p.x0, p.x1) + searchPad) / PATH_BUCKET_PX)
-            local minY = math.floor((math.min(p.y0, p.y1) - searchPad) / PATH_BUCKET_PX)
-            local maxY = math.floor((math.max(p.y0, p.y1) + searchPad) / PATH_BUCKET_PX)
-            local checked, earliest, direction = {}, index, 1
-            local overlaps, occs = {}, {}
+    local mergeGap = PATH_LANE_PX * 2
+    local invBucket = 1 / PATH_BUCKET_PX
+    local floor, sqrt = math.floor, math.sqrt
+
+    for index = 1, sn do
+        local p = pieces[index]
+        local px0, py0, px1, py1 = p.x0, p.y0, p.x1, p.y1
+        local dx, dy = px1 - px0, py1 - py0
+        local plen = sqrt(dx * dx + dy * dy)
+        p.len = plen
+        p.rStart, p.rEnd, p.shift, p.sx, p.sy, p.ux, p.uy = nil, nil, nil, nil, nil, nil, nil
+        if not p.skipLanes and plen > 0.5 then
+            local pux, puy = dx / plen, dy / plen
+            p.ux, p.uy = pux, puy
+            local pStep = p.step
+            local minSpan = plen * 0.55
+            if minSpan > 2 then minSpan = 2 end
+            local loX = px0 < px1 and px0 or px1
+            local hiX = px0 < px1 and px1 or px0
+            local loY = py0 < py1 and py0 or py1
+            local hiY = py0 < py1 and py1 or py0
+            local minX = floor((loX - searchPad) * invBucket)
+            local maxX = floor((hiX + searchPad) * invBucket)
+            local minY = floor((loY - searchPad) * invBucket)
+            local maxY = floor((hiY + searchPad) * invBucket)
+            checkStamp = checkStamp + 1
+            local earliest, direction = index, 1
+            local ovN, occN = 0, 0
             for x = minX, maxX do
-                local col = cells[x]
-                if col then
-                    for y = minY, maxY do
-                        local bucket = col[y]
-                        if bucket then
-                            for _, j in ipairs(bucket) do
-                                local q = pieces[j]
-                                if not checked[j] and (q.step ~= p.step or (index - j >= 4 and (p.ux * q.ux + p.uy * q.uy) < -PATH_MIN_DOT)) then
-                                    checked[j] = true
-                                    local lo, hi, dot, occ = sharedPathInterval(p, q)
-                                    if lo then
-                                        overlaps[#overlaps + 1] = { lo, hi }
-                                        occs[#occs + 1] = occ
-                                        if j < earliest then earliest, direction = j, dot < 0 and -1 or 1 end
-                                    else
-                                        local nearOcc = parallelCorridorSide(p, q, searchPad)
-                                        if nearOcc then occs[#occs + 1] = nearOcc end
+                local xKey = (x + 32768) * 65536 + 32768
+                for y = minY, maxY do
+                    local bucket = cells[xKey + y]
+                    if bucket and bucket.gen == cellGen then
+                        for bi = 1, bucket.n do
+                            local j = bucket[bi]
+                            if checkedGen[j] ~= checkStamp then
+                                checkedGen[j] = checkStamp
+                                local qStep = qstepA[j]
+                                if qStep ~= pStep or index - j >= 4 then
+                                    local qux, quy = quxA[j], quyA[j]
+                                    local dot = pux * qux + puy * quy
+                                    if (qStep ~= pStep and (dot >= PATH_MIN_DOT or dot <= -PATH_MIN_DOT))
+                                        or (qStep == pStep and dot < -PATH_MIN_DOT) then
+                                        local qdx, qdy = qxA[j] - px0, qyA[j] - py0
+                                        local along = qdx * pux + qdy * puy
+                                        local side = qdy * pux - qdx * puy
+                                        local slope = quy * pux - qux * puy
+                                        local absSlope = slope < 0 and -slope or slope
+                                        local absSide = side < 0 and -side or side
+                                        local qlen = qlenA[j]
+
+                                        local matched = false
+                                        local first, last = 0, qlen
+                                        local ovOk = true
+                                        if absSlope > 0.0001 then
+                                            local a, b = (-PATH_OVERLAP_PX - side) / slope, (PATH_OVERLAP_PX - side) / slope
+                                            local loAB = a < b and a or b
+                                            local hiAB = a < b and b or a
+                                            if loAB > first then first = loAB end
+                                            if hiAB < last then last = hiAB end
+                                            if last <= first then ovOk = false end
+                                        elseif absSide > PATH_OVERLAP_PX then
+                                            ovOk = false
+                                        end
+                                        if ovOk then
+                                            local a, b = along + dot * first, along + dot * last
+                                            local lo = a < b and a or b
+                                            local hi = a < b and b or a
+                                            if lo < 0 then lo = 0 end
+                                            if hi > plen then hi = plen end
+                                            if hi - lo >= minSpan then
+                                                ovN = ovN + 1
+                                                ovLo[ovN], ovHi[ovN] = lo, hi
+                                                occN = occN + 1
+                                                occs[occN] = side + slope * ((first + last) * 0.5)
+                                                if j < earliest then earliest, direction = j, dot < 0 and -1 or 1 end
+                                                matched = true
+                                            end
+                                        end
+
+                                        if not matched then
+                                            first, last = 0, qlen
+                                            local nearOk = true
+                                            if absSlope > 0.0001 then
+                                                local a, b = (-searchPad - side) / slope, (searchPad - side) / slope
+                                                local loAB = a < b and a or b
+                                                local hiAB = a < b and b or a
+                                                if loAB > first then first = loAB end
+                                                if hiAB < last then last = hiAB end
+                                                if last <= first then nearOk = false end
+                                            elseif absSide > searchPad then
+                                                nearOk = false
+                                            end
+                                            if nearOk then
+                                                local a, b = along + dot * first, along + dot * last
+                                                local lo = a < b and a or b
+                                                local hi = a < b and b or a
+                                                if lo < 0 then lo = 0 end
+                                                if hi > plen then hi = plen end
+                                                if hi - lo >= minSpan then
+                                                    occN = occN + 1
+                                                    occs[occN] = side + slope * ((first + last) * 0.5)
+                                                end
+                                            end
+                                        end
                                     end
                                 end
                             end
@@ -3839,31 +6129,45 @@ function DungeonRouteWindow.drawSeparatedRoutes(pieces, draw)
                     end
                 end
             end
-            if #overlaps > 0 then
-                table.sort(overlaps, function(a, b) return a[1] < b[1] end)
-                local ranges = {}
-                for _, span in ipairs(overlaps) do
-                    local last = ranges[#ranges]
-                    if last and span[1] <= last[2] + PATH_LANE_PX * 2 then
-                        last[2] = math.max(last[2], span[2])
+            if ovN > 0 then
+                for ii = 2, ovN do
+                    local kLo, kHi = ovLo[ii], ovHi[ii]
+                    local jj = ii - 1
+                    while jj >= 1 and ovLo[jj] > kLo do
+                        ovLo[jj + 1] = ovLo[jj]
+                        ovHi[jj + 1] = ovHi[jj]
+                        jj = jj - 1
+                    end
+                    ovLo[jj + 1] = kLo
+                    ovHi[jj + 1] = kHi
+                end
+                local rStart = rngTotal + 1
+                local rEnd = rStart
+                rngLo[rEnd], rngHi[rEnd] = ovLo[1], ovHi[1]
+                for ii = 2, ovN do
+                    local sLo, sHi = ovLo[ii], ovHi[ii]
+                    if sLo <= rngHi[rEnd] + mergeGap then
+                        if sHi > rngHi[rEnd] then rngHi[rEnd] = sHi end
                     else
-                        ranges[#ranges + 1] = span
+                        rEnd = rEnd + 1
+                        rngLo[rEnd], rngHi[rEnd] = sLo, sHi
                     end
                 end
-                p.ranges = ranges
+                rngTotal = rEnd
+                p.rStart, p.rEnd = rStart, rEnd
 
                 local minGap = PATH_OVERLAP_PX
                 local prev = pieces[index - 1]
                 local chosen
-                if sharedAtJoin(prev, p) and prev.shift and laneClear(prev.shift, occs, minGap) then
+                if sharedAtJoin(prev, p, rngLo, rngHi) and prev.shift and laneClear(prev.shift, occs, occN, minGap) then
                     chosen = prev.shift
                 end
                 if not chosen then
                     for ring = 1, PATH_MAX_LANE do
                         local c1 = ring * PATH_LANE_PX * direction
-                        if laneClear(c1, occs, minGap) then chosen = c1; break end
+                        if laneClear(c1, occs, occN, minGap) then chosen = c1; break end
                         local c2 = -c1
-                        if laneClear(c2, occs, minGap) then chosen = c2; break end
+                        if laneClear(c2, occs, occN, minGap) then chosen = c2; break end
                     end
                 end
                 if not chosen then
@@ -3872,76 +6176,99 @@ function DungeonRouteWindow.drawSeparatedRoutes(pieces, draw)
                         for sign = 1, 2 do
                             local cand = ring * PATH_LANE_PX * (sign == 1 and direction or -direction)
                             local dMin = 1e9
-                            for k = 1, #occs do
-                                local dd = math.abs(cand - occs[k])
+                            for k = 1, occN do
+                                local dd = cand - occs[k]
+                                if dd < 0 then dd = -dd end
                                 if dd < dMin then dMin = dd end
                             end
                             if dMin > bestDist then bestDist, chosen = dMin, cand end
                         end
                     end
                 end
-                p.shift = chosen or (PATH_LANE_PX * direction)
-                p.sx, p.sy = -p.uy * p.shift, p.ux * p.shift
+                local shift = chosen or (PATH_LANE_PX * direction)
+                p.shift = shift
+                p.sx, p.sy = -puy * shift, pux * shift
             end
             local ox, oy = p.sx or 0, p.sy or 0
-            local bx0 = math.floor((math.min(p.x0 + ox, p.x1 + ox) - PATH_OVERLAP_PX) / PATH_BUCKET_PX)
-            local bx1 = math.floor((math.max(p.x0 + ox, p.x1 + ox) + PATH_OVERLAP_PX) / PATH_BUCKET_PX)
-            local by0 = math.floor((math.min(p.y0 + oy, p.y1 + oy) - PATH_OVERLAP_PX) / PATH_BUCKET_PX)
-            local by1 = math.floor((math.max(p.y0 + oy, p.y1 + oy) + PATH_OVERLAP_PX) / PATH_BUCKET_PX)
+            qxA[index], qyA[index] = px0 + ox, py0 + oy
+            qlenA[index], quxA[index], quyA[index], qstepA[index] = plen, pux, puy, pStep
+            local bx0 = floor((loX + ox - PATH_OVERLAP_PX) * invBucket)
+            local bx1 = floor((hiX + ox + PATH_OVERLAP_PX) * invBucket)
+            local by0 = floor((loY + oy - PATH_OVERLAP_PX) * invBucket)
+            local by1 = floor((hiY + oy + PATH_OVERLAP_PX) * invBucket)
             for x = bx0, bx1 do
-                local col = cells[x]
-                if not col then col = {}; cells[x] = col end
+                local xKey = (x + 32768) * 65536 + 32768
                 for y = by0, by1 do
-                    local bucket = col[y]
-                    if not bucket then bucket = {}; col[y] = bucket end
-                    bucket[#bucket + 1] = index
+                    local key = xKey + y
+                    local bucket = cells[key]
+                    if not bucket then
+                        bucket = { gen = cellGen, n = 1, index }
+                        cells[key] = bucket
+                        cellKeyN = cellKeyN + 1
+                    elseif bucket.gen ~= cellGen then
+                        bucket.gen = cellGen
+                        bucket.n = 1
+                        bucket[1] = index
+                    else
+                        local bn = bucket.n + 1
+                        bucket.n = bn
+                        bucket[bn] = index
+                    end
                 end
             end
         end
     end
+    sep.cellKeyN = cellKeyN
+    sep.checkStamp = checkStamp
 
-    for index, p in ipairs(pieces) do
+    for index = 1, sn do
+        local p = pieces[index]
         local previous, following = pieces[index - 1], pieces[index + 1]
-        if not p.ranges and p.ux and p.len <= PATH_LANE_PX * 3.0 and routePiecesMeet(previous, p)
-            and routePiecesMeet(p, following) and previous.ranges and following.ranges
-            and previous.len - previous.ranges[#previous.ranges][2] <= PATH_OVERLAP_PX
-            and following.ranges[1][1] <= PATH_OVERLAP_PX then
-            p.ranges, p.shift = { { 0, p.len } }, previous.shift
+        if not p.rStart and p.ux and p.len <= PATH_LANE_PX * 3.0 and routePiecesMeet(previous, p)
+            and routePiecesMeet(p, following) and previous.rStart and following.rStart
+            and previous.len - rngHi[previous.rEnd] <= PATH_OVERLAP_PX
+            and rngLo[following.rStart] <= PATH_OVERLAP_PX then
+            rngTotal = rngTotal + 1
+            rngLo[rngTotal], rngHi[rngTotal] = 0, p.len
+            p.rStart, p.rEnd, p.shift = rngTotal, rngTotal, previous.shift
         end
-        if p.ranges then
-            if p.len < PATH_LANE_PX and not sharedAtJoin(previous, p) and not sharedAtJoin(p, following) then
-                p.ranges, p.sx, p.sy = nil, nil, nil
+        if p.rStart then
+            if p.len < PATH_LANE_PX and not sharedAtJoin(previous, p, rngLo, rngHi) and not sharedAtJoin(p, following, rngLo, rngHi) then
+                p.rStart, p.rEnd, p.sx, p.sy = nil, nil, nil, nil
             else
                 p.sx, p.sy = -p.uy * p.shift, p.ux * p.shift
             end
         end
     end
 
-    for index, p in ipairs(pieces) do
-        if p.ranges then
-            local sx, sy = laneAtJoin(pieces[index - 1], p)
-            local ex, ey = laneAtJoin(p, pieces[index + 1])
+    for index = 1, sn do
+        local p = pieces[index]
+        local rStart = p.rStart
+        if rStart then
+            local sx, sy = laneAtJoin(pieces[index - 1], p, rngLo, rngHi)
+            local ex, ey = laneAtJoin(p, pieces[index + 1], rngLo, rngHi)
             local x, y = p.x0 + sx, p.y0 + sy
-            local function drawTo(distance, ox, oy)
-                local nx, ny = p.x0 + distance * p.ux + ox, p.y0 + distance * p.uy + oy
-                if (nx - x) ^ 2 + (ny - y) ^ 2 > 0.0001 then draw(p, x, y, nx, ny) end
-                x, y = nx, ny
-            end
-            local taper = math.min(PATH_LANE_PX, p.len / 3)
-            local startOff = (sx - p.sx) ^ 2 + (sy - p.sy) ^ 2 > 1.0
-            local endOff = (ex - p.sx) ^ 2 + (ey - p.sy) ^ 2 > 1.0
-            for _, span in ipairs(p.ranges) do
-                local first, last = span[1], span[2]
-                if first > taper then drawTo(first - taper, 0, 0) end
-                if startOff then first = math.max(first, taper) end
-                if endOff then last = math.min(last, p.len - taper) end
+            local psx, psy, plen = p.sx, p.sy, p.len
+            local taper = plen / 3
+            if taper > PATH_LANE_PX then taper = PATH_LANE_PX end
+            local dsx, dsy = sx - psx, sy - psy
+            local startOff = dsx * dsx + dsy * dsy > 1.0
+            local dex, dey = ex - psx, ey - psy
+            local endOff = dex * dex + dey * dey > 1.0
+            local rEnd = p.rEnd
+            for ri = rStart, rEnd do
+                local first, last = rngLo[ri], rngHi[ri]
+                local spanHi = last
+                if first > taper then x, y = stepSeparatedDraw(draw, p, x, y, first - taper, 0, 0) end
+                if startOff and first < taper then first = taper end
+                if endOff and last > plen - taper then last = plen - taper end
                 if last >= first then
-                    if first > 0.01 then drawTo(first, p.sx, p.sy) end
-                    if last < p.len - 0.01 then drawTo(last, p.sx, p.sy) end
+                    if first > 0.01 then x, y = stepSeparatedDraw(draw, p, x, y, first, psx, psy) end
+                    if last < plen - 0.01 then x, y = stepSeparatedDraw(draw, p, x, y, last, psx, psy) end
                 end
-                if span[2] + taper < p.len then drawTo(span[2] + taper, 0, 0) end
+                if spanHi + taper < plen then x, y = stepSeparatedDraw(draw, p, x, y, spanHi + taper, 0, 0) end
             end
-            drawTo(p.len, ex, ey)
+            stepSeparatedDraw(draw, p, x, y, plen, ex, ey)
         else
             draw(p, p.x0, p.y0, p.x1, p.y1)
         end
@@ -4018,27 +6345,121 @@ function DungeonRouteWindow.pathCurrentTo(d, legs, nextIndex, byId)
 end
 
 function DungeonRouteWindow.plotPath(d, page, sc, nextIndex)
-    local n, nh = 0, 0
+    local ctx = DungeonRouteWindow._pathCtx
+    if not ctx then
+        local pathCtx = {
+            pieces = {}, piecePool = {}, prevPieceN = 0, pieceN = 0,
+            stylePool = {}, styleN = 0,
+            lastEndX = {}, lastEndY = {}, lastEndGen = {}, gen = 0,
+            flowSegs = {}, flowPool = {}, prevFlowN = 0, flowN = 0,
+            flowTotal = 0, flowCol = nil,
+            flowObj = { segs = nil, total = 0, col = { 0, 0, 0 } },
+            n = 0, nh = 0, sc = 1, outline = nil,
+        }
+        pathCtx.flowObj.segs = pathCtx.flowSegs
+        pathCtx.queueFn = function(ax, ay, bx, by, style, dashed, bridge)
+            ax, ay, bx, by = DungeonRouteWindow.clipToView(ax, ay, bx, by)
+            if not ax then return end
+            local pn = pathCtx.pieceN + 1
+            pathCtx.pieceN = pn
+            local slot = pathCtx.piecePool[pn]
+            if not slot then slot = {}; pathCtx.piecePool[pn] = slot end
+            local curSc = pathCtx.sc
+            slot.x0, slot.y0 = (ax - view[1]) * curSc, -(ay - view[2]) * curSc
+            slot.x1, slot.y1 = (bx - view[1]) * curSc, -(by - view[2]) * curSc
+            slot.step = style.step
+            slot.style = style
+            slot.dashed = dashed
+            slot.skipLanes = bridge
+            slot.fixed = nil
+            slot.dashPhase = nil
+            pathCtx.pieces[pn] = slot
+        end
+        pathCtx.putFn = function(x0, y0, x1, y1, width, col, alpha, layer)
+            local pn = pathCtx.n + 1
+            pathCtx.n = pn
+            local line = pathLines[pn]
+            if not line then line = DungeonRouteWindow.pathLine(pn) end
+            line:SetDrawLayer("BACKGROUND", layer)
+            line:SetThickness(width)
+            line:SetColorTexture(col[1], col[2], col[3], alpha)
+            line:SetStartPoint("TOPLEFT", canvasFrame, x0, y0)
+            line:SetEndPoint("TOPLEFT", canvasFrame, x1, y1)
+            line:Show()
+        end
+        pathCtx.drawFn = function(p, x0, y0, x1, y1)
+            local dx, dy = x1 - x0, y1 - y0
+            local len = math.sqrt(dx * dx + dy * dy)
+            if len <= 0 then return end
+            local style = p.style
+            local col, alpha, width = style.col, style.alpha, style.width
+            local nh = pathCtx.nh + 1
+            pathCtx.nh = nh
+            local hit = pathHits[nh]
+            if not hit then hit = {}; pathHits[nh] = hit end
+            hit[1], hit[2], hit[3], hit[4], hit[5] = x0, y0, x1, y1, p.step
+            local put = pathCtx.putFn
+            if p.dashed then
+                local ux, uy = dx / len, dy / len
+                local t0 = p.dashPhase or 0
+                while t0 < len do
+                    local current = t0 > 0 and t0 or 0
+                    local t1 = t0 + DASH_ON
+                    if t1 > len then t1 = len end
+                    if t1 > current then
+                        local ax, ay = x0 + ux * current, y0 + uy * current
+                        local bx, by = x0 + ux * t1, y0 + uy * t1
+                        local dw = p.skipLanes and (width - 1 > 2 and width - 1 or 2) or width
+                        put(ax, ay, bx, by, dw, col, alpha, 2)
+                        if style.trail and not p.skipLanes then
+                            style.trail.dashOff = DASH_OFF
+                            DungeonRouteWindow.collectEstimate(style.trail, ax, ay, bx, by, true)
+                        end
+                    end
+                    t0 = t0 + DASH_ON + DASH_OFF
+                end
+                p.dashPhase = t0 - len - DASH_ON - DASH_OFF
+            else
+                if not style.done then put(x0, y0, x1, y1, width + 2, pathCtx.outline, alpha * 0.55, 1) end
+                put(x0, y0, x1, y1, width, col, alpha, 2)
+                if style.trail then DungeonRouteWindow.collectEstimate(style.trail, x0, y0, x1, y1) end
+            end
+            if style.current then
+                local fn = pathCtx.flowN + 1
+                pathCtx.flowN = fn
+                local fslot = pathCtx.flowPool[fn]
+                if not fslot then fslot = {}; pathCtx.flowPool[fn] = fslot end
+                fslot.x0, fslot.y0 = x0, y0
+                fslot.ux, fslot.uy = dx / len, dy / len
+                fslot.len, fslot.cum = len, pathCtx.flowTotal
+                pathCtx.flowSegs[fn] = fslot
+                pathCtx.flowTotal = pathCtx.flowTotal + len
+                pathCtx.flowCol = col
+            end
+        end
+        DungeonRouteWindow._pathCtx = pathCtx
+        ctx = pathCtx
+    end
+
+    ctx.n, ctx.nh = 0, 0
+    ctx.pieceN, ctx.styleN = 0, 0
+    ctx.flowN, ctx.flowTotal, ctx.flowCol = 0, 0, nil
+    ctx.sc = sc
+
     local legs = page and not page.flow and DungeonRouteWindow.pathLegs(d)
-    local flowSegs, flowTotal, flowCol = {}, 0, nil
-    local pieces = {}
     local loc = ns and ns.PlayerLocation
     local navPath = (page and not page.flow and d == unitState.current and not unitState.edit
-        and ns.db and ns.db.showPlayerLoc ~= false and loc and loc.GetNavPath)
+        and ns.db and ns.db.showPlayerLoc ~= false and ns.db.indoorGps ~= false and loc and loc.GetNavPath)
         and loc.GetNavPath(d, unitState.selected or nextIndex) or nil
     local trail = (not navPath) and legs and DungeonRouteWindow.routeEstimate and DungeonRouteWindow.routeEstimate(d, legs, page) or nil
     if trail then
         trail.x, trail.y = (trail.x - view[1]) * sc, -(trail.y - view[2]) * sc
         if trail.x < 0 or trail.y > 0 or trail.x > view[3] * sc or -trail.y > view[4] * sc then trail = nil end
     end
-    local function queue(ax, ay, bx, by, style, dashed, bridge)
-        ax, ay, bx, by = DungeonRouteWindow.clipToView(ax, ay, bx, by)
-        if not ax then return end
-        pieces[#pieces + 1] = { x0 = (ax - view[1]) * sc, y0 = -(ay - view[2]) * sc,
-                               x1 = (bx - view[1]) * sc, y1 = -(by - view[2]) * sc,
-                               step = style.step, style = style, dashed = dashed, skipLanes = bridge }
-    end
-    if legs then
+    local queue = ctx.queueFn
+    local routeMode = ns.GetRouteMode and ns.GetRouteMode() or (ns.db and ns.db.showPath == false and "off" or "all")
+    local bossOnly = (routeMode == "boss")
+    if legs and not (bossOnly and navPath) then
         local byId = d.stepIndexById
         if not byId then
             byId = {}
@@ -4046,101 +6467,98 @@ function DungeonRouteWindow.plotPath(d, page, sc, nextIndex)
             d.stepIndexById = byId
         end
         local currentTo, picked, also = DungeonRouteWindow.pathCurrentTo(d, legs, nextIndex, byId)
-        local lastEnd = {}
-        for _, leg in ipairs(legs) do
-            local i = byId[leg.to]
-            local stepRef = i and d.steps[i]
+        local gen = ctx.gen + 1
+        ctx.gen = gen
+        local lastEndX, lastEndY, lastEndGen = ctx.lastEndX, ctx.lastEndY, ctx.lastEndGen
+        local stylePool = ctx.stylePool
+        local styleN = 0
+        local bridgeMinSq = BRIDGE_MIN_PX * BRIDGE_MIN_PX
+        local sc2 = sc * sc
+        local minSegSq = MIN_SEG_PX * MIN_SEG_PX
+        local pageKey = page.key
+        local steps = d.steps
+        for li = 1, #legs do
+            local leg = legs[li]
+            local to = leg.to
+            local skipBossFilter = bossOnly and (to ~= currentTo and not (also ~= nil and also[to] == true))
+            local i = byId[to]
+            local stepRef = i and steps[i]
             local pts = leg.pts
-            if stepRef and leg.page == page.key and type(pts) == "table" and #pts >= 4 and ns.IsRouteStepVisibleOnFloor(stepRef) then
+            if not skipBossFilter and stepRef and leg.page == pageKey and type(pts) == "table" and #pts >= 4 and ns.IsRouteStepVisibleOnFloor(stepRef) then
                 local done = ns.IsRouteStepCompleted(d, i)
-                local current = (not navPath) and (leg.to == currentTo or (also ~= nil and also[leg.to] == true)) and (picked or not done)
+                local current = (not navPath) and (to == currentTo or (also ~= nil and also[to] == true)) and (picked or not done)
                 if current then done = false end
                 local col = done and PATH_DONE or DungeonRouteWindow.pathColor(i)
                 local alpha = navPath and (done and 0.16 or 0.36) or (done and 0.22 or (current and 0.95 or 0.55))
-                local style = { step = i, done = done, current = current, col = col,
-                                alpha = alpha, width = current and 4 or 2 }
-                if trail and trail.leg == leg then style.trail = trail end
+                styleN = styleN + 1
+                local style = stylePool[styleN]
+                if not style then style = {}; stylePool[styleN] = style end
+                style.step = i
+                style.done = done
+                style.current = current
+                style.col = col
+                style.alpha = alpha
+                style.width = current and 4 or 2
+                style.trail = (trail and trail.leg == leg) and trail or nil
 
-                local was = lastEnd[leg.to]
-                if was and not leg.noGapConnector then
-                    local gx, gy = pts[1] - was[1], pts[2] - was[2]
-                    if gx * gx + gy * gy > BRIDGE_MIN_PX * BRIDGE_MIN_PX then
-                        queue(was[1], was[2], pts[1], pts[2], style, true, true)
+                if lastEndGen[to] == gen and not leg.noGapConnector then
+                    local wx, wy = lastEndX[to], lastEndY[to]
+                    local gx, gy = pts[1] - wx, pts[2] - wy
+                    if gx * gx + gy * gy > bridgeMinSq then
+                        queue(wx, wy, pts[1], pts[2], style, true, true)
                     end
                 end
-                lastEnd[leg.to] = { pts[#pts - 1], pts[#pts] }
-                local outSet = {}
-                for _, j in ipairs(leg.out or {}) do outSet[j] = true end
+                local nPts = #pts
+                lastEndGen[to] = gen
+                lastEndX[to], lastEndY[to] = pts[nPts - 1], pts[nPts]
+                local outSet = leg._outSet
+                if outSet == nil then
+                    if leg.out and #leg.out > 0 then
+                        outSet = {}
+                        for oi = 1, #leg.out do outSet[leg.out[oi]] = true end
+                    else
+                        outSet = false
+                    end
+                    leg._outSet = outSet
+                end
                 local ax, ay = pts[1], pts[2]
-                local last = #pts - 1
+                local last = nPts - 1
                 local dashed = false
                 for k = 3, last, 2 do
                     local bx, by = pts[k], pts[k + 1]
                     local dx, dy = bx - ax, by - ay
-                    dashed = dashed or outSet[(k - 1) / 2]
-                    if k == last or math.sqrt(dx * dx + dy * dy) * sc >= MIN_SEG_PX then
+                    dashed = dashed or (outSet and outSet[(k - 1) * 0.5])
+                    if k == last or (dx * dx + dy * dy) * sc2 >= minSegSq then
                         queue(ax, ay, bx, by, style, dashed)
                         ax, ay, dashed = bx, by, false
                     end
                 end
             end
         end
+        ctx.styleN = styleN
     end
-    local function put(x0, y0, x1, y1, width, col, alpha, layer)
-        n = n + 1
-        local line = DungeonRouteWindow.pathLine(n)
-        line:SetDrawLayer("BACKGROUND", layer)
-        line:SetThickness(width)
-        line:SetColorTexture(col[1], col[2], col[3], alpha)
-        line:SetStartPoint("TOPLEFT", canvasFrame, x0, y0)
-        line:SetEndPoint("TOPLEFT", canvasFrame, x1, y1)
-        line:Show()
-    end
-    local outline = { 0, 0, 0 }
-    DungeonRouteWindow.drawSeparatedRoutes(pieces, function(p, x0, y0, x1, y1)
-        local dx, dy = x1 - x0, y1 - y0
-        local len = math.sqrt(dx * dx + dy * dy)
-        if len <= 0 then return end
-        local style = p.style
-        local col, alpha, width = style.col, style.alpha, style.width
-        nh = nh + 1
-        local hit = pathHits[nh]
-        if not hit then hit = {}; pathHits[nh] = hit end
-        hit[1], hit[2], hit[3], hit[4], hit[5] = x0, y0, x1, y1, p.step
-        if p.dashed then
-            local ux, uy = dx / len, dy / len
-            local t0 = p.dashPhase or 0
-            while t0 < len do
-                local current = math.max(0, t0)
-                local t1 = math.min(len, t0 + DASH_ON)
-                if t1 > current then
-                    local ax, ay = x0 + ux * current, y0 + uy * current
-                    local bx, by = x0 + ux * t1, y0 + uy * t1
-                    put(ax, ay, bx, by, p.skipLanes and math.max(2, width - 1) or width, col, alpha, 2)
-                    if style.trail and not p.skipLanes then
-                        style.trail.dashOff = DASH_OFF
-                        DungeonRouteWindow.collectEstimate(style.trail, ax, ay, bx, by, true)
-                    end
-                end
-                t0 = t0 + DASH_ON + DASH_OFF
-            end
-            p.dashPhase = t0 - len - DASH_ON - DASH_OFF
-        else
-            if not style.done then put(x0, y0, x1, y1, width + 2, outline, alpha * 0.55, 1) end
-            put(x0, y0, x1, y1, width, col, alpha, 2)
-            if style.trail then DungeonRouteWindow.collectEstimate(style.trail, x0, y0, x1, y1) end
-        end
-        if style.current then
-            flowSegs[#flowSegs + 1] = { x0 = x0, y0 = y0, ux = dx / len, uy = dy / len, len = len, cum = flowTotal }
-            flowTotal = flowTotal + len
-            flowCol = col
-        end
-    end)
+    local put = ctx.putFn
+    DungeonRouteWindow.PATH_COLORS = DungeonRouteWindow.PATH_COLORS or {
+        outline = { 0, 0, 0 },
+        navEdge = { 0.01, 0.14, 0.18 },
+        navBody = { 0.08, 0.96, 0.88 },
+        navCore = { 0.90, 1.00, 1.00 },
+        navDrop = { 1.00, 0.66, 0.14 },
+        navPortal = { 0.78, 0.42, 1.00 },
+        navFloor = { 0.36, 0.82, 1.00 },
+    }
+    local pCols = DungeonRouteWindow.PATH_COLORS
+    ctx.outline = pCols.outline
+    local pieces = ctx.pieces
+    for i = ctx.pieceN + 1, ctx.prevPieceN do pieces[i] = nil end
+    ctx.prevPieceN = ctx.pieceN
+    DungeonRouteWindow.drawSeparatedRoutes(pieces, ctx.drawFn)
     if navPath and navPath.n >= 2 and loc and loc.ProjectToPage then
-        local navEdge = { 0.01, 0.14, 0.18 }
-        local navBody = { 0.08, 0.96, 0.88 }
-        local navCore = { 0.90, 1.00, 1.00 }
+        local navEdge, navBody, navCore = pCols.navEdge, pCols.navBody, pCols.navCore
+        local navDrop, navPortal, navFloor = pCols.navDrop, pCols.navPortal, pCols.navFloor
         local pts = navPath.pts
+        local flowPool, flowSegs = ctx.flowPool, ctx.flowSegs
+        local v1, v2 = view[1], view[2]
         for k = 1, navPath.n - 1 do
             local a, b = pts[k], pts[k + 1]
             local au, av = loc.ProjectToPage(d, page.key, a.page, a.u, a.v, 1, 0)
@@ -4148,26 +6566,36 @@ function DungeonRouteWindow.plotPath(d, page, sc, nextIndex)
             if au and av and bu and bv then
                 local cx0, cy0, cx1, cy1 = DungeonRouteWindow.clipToView(au, av, bu, bv)
                 if cx0 then
-                    local x0, y0 = (cx0 - view[1]) * sc, -(cy0 - view[2]) * sc
-                    local x1, y1 = (cx1 - view[1]) * sc, -(cy1 - view[2]) * sc
+                    local x0, y0 = (cx0 - v1) * sc, -(cy0 - v2) * sc
+                    local x1, y1 = (cx1 - v1) * sc, -(cy1 - v2) * sc
                     local dx, dy = x1 - x0, y1 - y0
                     local len = math.sqrt(dx * dx + dy * dy)
                     if len >= 0.5 then
-                        if b.jump or a.page ~= b.page then
+                        local ek = b.edgeKind or ((b.jump or a.page ~= b.page) and (a.page ~= b.page and 3 or 2) or 0)
+                        if ek ~= 0 or b.jump or a.page ~= b.page then
+                            local col = (ek == 1 and navDrop) or (ek == 2 and navPortal) or (ek == 3 and navFloor) or navBody
                             local ux, uy = dx / len, dy / len
                             local t0 = 0
                             while t0 < len do
-                                local t1 = math.min(len, t0 + DASH_ON)
-                                put(x0 + ux * t0, y0 + uy * t0, x0 + ux * t1, y0 + uy * t1, 2.5, navBody, 0.85, 4)
+                                local t1 = t0 + DASH_ON
+                                if t1 > len then t1 = len end
+                                put(x0 + ux * t0, y0 + uy * t0, x0 + ux * t1, y0 + uy * t1, 3.0, col, 0.92, 4)
                                 t0 = t0 + DASH_ON + DASH_OFF
                             end
                         else
                             put(x0, y0, x1, y1, 7.0, navEdge, 0.92, 3)
                             put(x0, y0, x1, y1, 4.5, navBody, 0.98, 4)
                             put(x0, y0, x1, y1, 1.6, navCore, 0.95, 5)
-                            flowSegs[#flowSegs + 1] = { x0 = x0, y0 = y0, ux = dx / len, uy = dy / len, len = len, cum = flowTotal }
-                            flowTotal = flowTotal + len
-                            flowCol = navBody
+                            local fn = ctx.flowN + 1
+                            ctx.flowN = fn
+                            local fslot = flowPool[fn]
+                            if not fslot then fslot = {}; flowPool[fn] = fslot end
+                            fslot.x0, fslot.y0 = x0, y0
+                            fslot.ux, fslot.uy = dx / len, dy / len
+                            fslot.len, fslot.cum = len, ctx.flowTotal
+                            flowSegs[fn] = fslot
+                            ctx.flowTotal = ctx.flowTotal + len
+                            ctx.flowCol = navBody
                         end
                     end
                 end
@@ -4176,21 +6604,33 @@ function DungeonRouteWindow.plotPath(d, page, sc, nextIndex)
     elseif trail then
         DungeonRouteWindow.paintEstimate(trail, put)
     end
-    for i = n + 1, #pathLines do pathLines[i]:Hide() end
-    pathHits.n = nh
-    pathFlow = flowCol and { segs = flowSegs, total = flowTotal,
-                             col = { (flowCol[1] + 1) / 2, (flowCol[2] + 1) / 2, (flowCol[3] + 1) / 2 } } or nil
+    for i = ctx.n + 1, #pathLines do pathLines[i]:Hide() end
+    pathHits.n = ctx.nh
+    local flowSegs = ctx.flowSegs
+    for i = ctx.flowN + 1, ctx.prevFlowN do flowSegs[i] = nil end
+    ctx.prevFlowN = ctx.flowN
+    if ctx.flowCol then
+        local fObj = ctx.flowObj
+        local fc = ctx.flowCol
+        fObj.total = ctx.flowTotal
+        fObj.col[1] = (fc[1] + 1) * 0.5
+        fObj.col[2] = (fc[2] + 1) * 0.5
+        fObj.col[3] = (fc[3] + 1) * 0.5
+        pathFlow = fObj
+    else
+        pathFlow = nil
+    end
     DungeonRouteWindow.placePathFlow()
     if pathFlow and not pathFlowDriver and CreateFrame then
-
         pathFlowDriver = CreateFrame("Frame", nil, overlay)
         pathFlowDriver:SetScript("OnUpdate", function(self, elapsed)
             self.wait = (self.wait or 0) - elapsed
             if self.wait > 0 then return end
             self.wait = 0.033
-            if pathFlow then DungeonRouteWindow.placePathFlow() end
+            if pathFlow then DungeonRouteWindow.placePathFlow() else self:Hide() end
         end)
     end
+    if pathFlowDriver then pathFlowDriver:SetShown(pathFlow ~= nil) end
 end
 
 function DungeonRouteWindow.pathStepAt(x, y)
@@ -4218,11 +6658,13 @@ function DungeonRouteWindow.pathStepAtCursor()
 end
 
 function DungeonRouteWindow.pathClick(button)
-    if button ~= "LeftButton" then return end
+    local isManual = (button == "RightButton")
+        or (button == "LeftButton" and IsShiftKeyDown and IsShiftKeyDown())
     local d = unitState.viewed
-    if d and d == unitState.current and not unitState.edit
-        and ns.db and ns.db.showPlayerLoc ~= false
-        and IsShiftKeyDown and IsShiftKeyDown()
+    local locOn = (ns.IsPlayerLocEnabled and ns.IsPlayerLocEnabled())
+        or (ns.db and ns.db.showPlayerLoc ~= false and ns.db.indoorGps ~= false)
+    if isManual and d and d == unitState.current and not unitState.edit
+        and locOn
         and ns.PlayerLocation and ns.PlayerLocation.SetManualPoint
         and canvasFrame and view then
         local cx, cy = GetCursorPosition()
@@ -4238,6 +6680,7 @@ function DungeonRouteWindow.pathClick(button)
             end
         end
     end
+    if button ~= "LeftButton" then return end
     local index = DungeonRouteWindow.pathStepAtCursor()
     if not (d and index and d.steps and d.steps[index]) then return end
     unitState.selected, unitState.cardTrash = index, nil
@@ -4247,12 +6690,17 @@ end
 
 function DungeonRouteWindow.pathHoverEnd()
     pathHoverIndex = nil
-    if canvasFrame and GameTooltip:GetOwner() == canvasFrame then GameTooltip:Hide() end
+    if canvasFrame and GameTooltip and GameTooltip.GetOwner and GameTooltip:GetOwner() == canvasFrame then GameTooltip:Hide() end
 end
 
 function DungeonRouteWindow.pathHoverTick()
+    if not (canvasFrame and canvasFrame:IsVisible()) then
+        DungeonRouteWindow.pathHoverEnd()
+        return
+    end
     local d = unitState.viewed
     if ns.Map3D and ns.Map3D.Active(d) then return end
+    if ns.OfficialMapView and ns.OfficialMapView.Active and ns.OfficialMapView.Active(d) then return end
     local index = (not unitState.edit) and DungeonRouteWindow.pathStepAtCursor() or nil
     if index and not (d and d.steps and d.steps[index]) then index = nil end
     if index == pathHoverIndex then return end
@@ -4396,7 +6844,7 @@ end
 local PLAYER_ARROW_TEX = "Interface\\Minimap\\MinimapArrow"
 local playerMarker2D, playerRing2D, playerLocDriver2D
 local partyDots2D = {}
-local last2DLocPage, last2DLocSc, last2DLocLeg, last2DLocDist
+local last2DLocPage, last2DLocSc, last2DLocLeg, last2DLocDist, last2DLocU, last2DLocV
 
 function DungeonRouteWindow.showPlayerLocTooltip(owner, est)
     if not (owner and est and GameTooltip) then return end
@@ -4409,6 +6857,16 @@ function DungeonRouteWindow.showPlayerLocTooltip(owner, est)
         if baseLabel then srcLabel = srcLabel .. " (" .. baseLabel .. ")" end
     end
     GameTooltip:AddLine(srcLabel, 1, 1, 1, true)
+    if est.source == "gps3d" and est.floorSnapped and L.PLAYER_LOC_GPS_FLOOR then
+        GameTooltip:AddLine(L.PLAYER_LOC_GPS_FLOOR, 0.35, 0.95, 0.72, true)
+    elseif est.source ~= "gps3d" and ns.IndoorGPS and ns.IndoorGPS.GetStatus then
+        local gst = ns.IndoorGPS.GetStatus()
+        if gst and gst.yielded and L.PLAYER_LOC_GPS_YIELDED then
+            GameTooltip:AddLine(L.PLAYER_LOC_GPS_YIELDED, 1.0, 0.80, 0.35, true)
+        elseif gst and gst.apiBlocked and L.PLAYER_LOC_GPS_BLOCKED then
+            GameTooltip:AddLine(L.PLAYER_LOC_GPS_BLOCKED, 1.0, 0.72, 0.32, true)
+        end
+    end
     local pct = math.floor((est.confidence or 0) * 100 + 0.5)
     local rad = math.floor((est.radiusYd or 12) + 0.5)
     if L.PLAYER_LOC_CONF then
@@ -4426,7 +6884,9 @@ function DungeonRouteWindow.showPlayerLocTooltip(owner, est)
             end
         end
     end
-    if L.PLAYER_LOC_SHIFT then
+    if L.GPS_HINT_RIGHTCLICK then
+        GameTooltip:AddLine(L.GPS_HINT_RIGHTCLICK, 0.65, 0.82, 1, true)
+    elseif L.PLAYER_LOC_SHIFT then
         GameTooltip:AddLine(L.PLAYER_LOC_SHIFT, 0.65, 0.82, 1, true)
     end
     GameTooltip:Show()
@@ -4439,6 +6899,8 @@ function DungeonRouteWindow.createPlayerLocWidgets(parent, level)
     ring:EnableMouse(false)
     ring.outer = DungeonRouteWindow.applyCircularMask(ring, "BACKGROUND", 28, 1)
     ring.inner = DungeonRouteWindow.applyCircularMask(ring, "BACKGROUND", 24, 2)
+    ring.findPulse = DungeonRouteWindow.applyCircularMask(ring, "BORDER", 32, 3)
+    ring.findPulse:Hide()
     ring:Hide()
 
     local mark = CreateFrame("Frame", nil, parent)
@@ -4463,11 +6925,20 @@ end
 
 function DungeonRouteWindow.stylePlayerLocWidgets(ring, mark, anchor, ax, ay, diamPx, rotRad, est)
     local close = est and est.close
+    local pal = ns.GetPlayerArrowPalette and ns.GetPlayerArrowPalette() or nil
     diamPx = math.max(20, math.min(96, diamPx or 26))
     ring:SetSize(diamPx, diamPx)
     ring.outer:SetSize(diamPx, diamPx)
     ring.inner:SetSize(math.max(14, diamPx - 3.5), math.max(14, diamPx - 3.5))
-    if close then
+    if pal then
+        local oc = close and pal.outer or pal.outerDim
+        local ic = close and pal.inner or pal.innerDim
+        local ac = close and pal.arrow or pal.arrowDim
+        ring.outer:SetVertexColor(oc[1], oc[2], oc[3], oc[4])
+        ring.inner:SetVertexColor(ic[1], ic[2], ic[3], ic[4])
+        if pal.tex and mark.arrow.SetTexture then mark.arrow:SetTexture(pal.tex) end
+        mark.arrow:SetVertexColor(ac[1], ac[2], ac[3], ac[4])
+    elseif close then
         ring.outer:SetVertexColor(0.08, 0.98, 0.90, 0.50)
         ring.inner:SetVertexColor(0.04, 0.42, 0.45, 0.18)
         mark.arrow:SetVertexColor(0.92, 1.00, 1.00, 1.0)
@@ -4475,6 +6946,22 @@ function DungeonRouteWindow.stylePlayerLocWidgets(ring, mark, anchor, ax, ay, di
         ring.outer:SetVertexColor(0.18, 0.80, 0.88, 0.28)
         ring.inner:SetVertexColor(0.08, 0.35, 0.42, 0.11)
         mark.arrow:SetVertexColor(0.76, 0.94, 0.98, 0.95)
+    end
+    if ring.findPulse then
+        local now = (type(GetTime) == "function" and GetTime()) or 0
+        local untilAt = unitState.findMeUntil or 0
+        if untilAt > now then
+            local rem = untilAt - now
+            local frac = 1 - (rem / 1.5)
+            local wave = (frac * 2) % 1
+            local psz = math.max(22, diamPx * (0.9 + wave * 1.45))
+            local pc = (pal and pal.pulse) or { 0.12, 1.00, 0.92 }
+            ring.findPulse:SetSize(psz, psz)
+            ring.findPulse:SetVertexColor(pc[1], pc[2], pc[3], (1 - wave) * 0.78)
+            ring.findPulse:Show()
+        else
+            ring.findPulse:Hide()
+        end
     end
     ring:ClearAllPoints()
     ring:SetPoint("CENTER", anchor, "TOPLEFT", ax, ay)
@@ -4486,20 +6973,90 @@ function DungeonRouteWindow.stylePlayerLocWidgets(ring, mark, anchor, ax, ay, di
     mark:Show()
 end
 
+function ns.SetFollowPlayer(on, quiet)
+    if not ns.db then return false end
+    local want = on == true
+    ns.db.followPlayer = want
+    if DungeonRouteWindow.syncFindMeButton then DungeonRouteWindow.syncFindMeButton() end
+    if want and not quiet and ns.CenterOnPlayer then
+        ns.CenterOnPlayer(true)
+    end
+    return want
+end
+
+function ns.CenterOnPlayer(withPulse)
+    local d = unitState.current
+    if not d then return false end
+    if not containerFrame or not containerFrame:IsShown() then
+        ns.ShowMap(d)
+    end
+    unitState.viewed = d
+    unitState.cardTrash = nil
+    unitState.selectedQuest = nil
+    if withPulse ~= false then
+        local now = (type(GetTime) == "function" and GetTime()) or 0
+        unitState.findMeUntil = now + 1.5
+    end
+
+    local loc = ns.PlayerLocation
+    local est = loc and loc.GetEstimate and loc.GetEstimate(d)
+    local isOfficial = ns.OfficialMapView and ns.OfficialMapView.Active and ns.OfficialMapView.Active(d) or false
+    local is3D = (not isOfficial) and ns.Map3D and ns.Map3D.Active and ns.Map3D.Active(d) or false
+
+    if est and est.active then
+        if est.page and unitState.shownPage ~= "all" and unitState.shownPage ~= est.page then
+            unitState.page, unitState.pageManual = est.page, true
+            DungeonRouteWindow.pendingAutoFloorPage, DungeonRouteWindow.pendingAutoFloorAt = nil, nil
+        end
+        if isOfficial and ns.OfficialMapView and ns.OfficialMapView.CenterOnPlayer then
+            ns.OfficialMapView.CenterOnPlayer(d, est)
+        elseif is3D and ns.Map3D and ns.Map3D.CenterOnPlayer then
+            ns.Map3D.CenterOnPlayer(d, est)
+        else
+            local page = DungeonRouteWindow.resolveCurrentPage(d)
+            local targetPageKey = (page and page.key) or est.page
+            if targetPageKey and loc.ProjectToPage then
+                local pu, pv = loc.ProjectToPage(d, targetPageKey, est.page, est.u, est.v, est.dirU, est.dirV)
+                if pu and pv then
+                    local navKey = d.key .. "/" .. targetPageKey
+                    local cur = navigation[navKey]
+                    local z = (cur and cur.zoom and cur.zoom > 1.05) and cur.zoom or 1.4
+                    navigation[navKey] = { x = pu, y = pv, zoom = z }
+                end
+            end
+        end
+    end
+    ns.RefreshMap(true)
+    return true
+end
+
 function DungeonRouteWindow.createPartyLocDot(parent, level)
     local f = CreateFrame("Frame", nil, parent)
-    f:SetSize(12, 12)
+    f:SetSize(14, 14)
     f:SetFrameLevel(level + 1)
     f:EnableMouse(true)
-    f.rim = DungeonRouteWindow.applyCircularMask(f, "BORDER", 11, 1)
-    f.rim:SetVertexColor(0, 0, 0, 0.82)
+    f.combatRing = DungeonRouteWindow.applyCircularMask(f, "BACKGROUND", 17, 1)
+    f.combatRing:SetVertexColor(1.0, 0.28, 0.16, 0.85)
+    f.combatRing:Hide()
+    f.rim = DungeonRouteWindow.applyCircularMask(f, "BORDER", 12, 1)
+    f.rim:SetVertexColor(0, 0, 0, 0.84)
     f.core = DungeonRouteWindow.applyCircularMask(f, "OVERLAY", 8, 2)
     f.core:SetVertexColor(0.45, 0.85, 1.0, 1.0)
+    f.arrow = f:CreateTexture(nil, "OVERLAY", nil, 3)
+    f.arrow:SetTexture(PLAYER_ARROW_TEX)
+    f.arrow:SetSize(13, 13)
+    f.arrow:SetPoint("CENTER")
+    f.arrow:Hide()
     f:SetScript("OnEnter", function(self)
         if not (self.peerName and GameTooltip) then return end
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetText(self.peerName, self.cr or 0.5, self.cg or 0.9, self.cb or 1.0)
         GameTooltip:AddLine(L.PLAYER_LOC_PARTY or "Party member (est.)", 0.82, 0.88, 0.92, true)
+        if self.peerDead then
+            GameTooltip:AddLine("|cffff5555" .. (L.PARTY_STATUS_DEAD or "Dead") .. "|r", 1, 1, 1, true)
+        elseif self.peerInCombat then
+            GameTooltip:AddLine("|cffffaa44" .. (L.PARTY_STATUS_COMBAT or "In Combat") .. "|r", 1, 1, 1, true)
+        end
         GameTooltip:Show()
     end)
     f:SetScript("OnLeave", GameTooltip_Hide)
@@ -4507,11 +7064,50 @@ function DungeonRouteWindow.createPartyLocDot(parent, level)
     return f
 end
 
-function DungeonRouteWindow.stylePartyLocDot(dot, anchor, ax, ay, peer)
+function DungeonRouteWindow.stylePartyLocDot(dot, anchor, ax, ay, peer, rotRad)
     local cc = peer.classFile and RAID_CLASS_COLORS and RAID_CLASS_COLORS[peer.classFile]
     local r, g, b = (cc and cc.r) or 0.45, (cc and cc.g) or 0.85, (cc and cc.b) or 1.0
+    local isDead = peer.dead == true
+    local inCombat = (peer.inCombat == true) and not isDead
+    local mr, mg, mb, ma = r, g, b, 0.96
+    if isDead then
+        mr, mg, mb, ma = 0.62, 0.34, 0.34, 0.65
+    end
     dot.peerName, dot.cr, dot.cg, dot.cb = peer.name, r, g, b
-    dot.core:SetVertexColor(r, g, b, 0.95)
+    dot.peerDead, dot.peerInCombat = isDead, inCombat
+    if dot.rim then
+        dot.rim:SetVertexColor(0, 0, 0, isDead and 0.55 or 0.84)
+    end
+    if dot.combatRing then
+        if inCombat then
+            dot.combatRing:SetVertexColor(1.0, 0.28, 0.16, 0.85)
+            dot.combatRing:Show()
+        else
+            dot.combatRing:Hide()
+        end
+    end
+    local rot = rotRad
+    if rot == nil then
+        if peer.dirU ~= nil and peer.dirV ~= nil then
+            rot = math.atan2(-peer.dirU, -peer.dirV)
+        elseif peer.heading ~= nil then
+            rot = math.atan2(math.sin(peer.heading), math.cos(peer.heading))
+        end
+    end
+    if rot ~= nil and dot.arrow then
+        if dot.arrow.SetDesaturated then pcall(dot.arrow.SetDesaturated, dot.arrow, isDead) end
+        dot.arrow:SetVertexColor(mr, mg, mb, ma)
+        if dot.arrow.SetRotation then dot.arrow:SetRotation(rot) end
+        dot.arrow:Show()
+        if dot.core then dot.core:Hide() end
+    else
+        if dot.arrow then dot.arrow:Hide() end
+        if dot.core then
+            if dot.core.SetDesaturated then pcall(dot.core.SetDesaturated, dot.core, isDead) end
+            dot.core:SetVertexColor(mr, mg, mb, ma)
+            dot.core:Show()
+        end
+    end
     dot:ClearAllPoints()
     dot:SetPoint("CENTER", anchor, "TOPLEFT", ax, ay)
     dot:Show()
@@ -4520,15 +7116,25 @@ end
 function DungeonRouteWindow.hidePlayerLoc2D()
     if playerRing2D then playerRing2D:Hide() end
     if playerMarker2D then playerMarker2D:Hide() end
+    DungeonRouteWindow._loc2dAx = nil
     for i = 1, #partyDots2D do partyDots2D[i]:Hide() end
+    DungeonRouteWindow.pendingAutoFloorPage, DungeonRouteWindow.pendingAutoFloorAt = nil, nil
 end
 
 function DungeonRouteWindow.plotPlayerLoc2D(d, page, sc, fromTick)
     last2DLocPage, last2DLocSc = page, sc
+    local now = (type(GetTime) == "function" and GetTime()) or 0
+    if DungeonRouteWindow.syncFindMeSensorDot
+        and ((not fromTick) or (not DungeonRouteWindow._last2DSensorAt)
+            or (now - DungeonRouteWindow._last2DSensorAt) >= 0.40
+            or now < DungeonRouteWindow._last2DSensorAt) then
+        DungeonRouteWindow._last2DSensorAt = now
+        DungeonRouteWindow.syncFindMeSensorDot()
+    end
     local loc = ns and ns.PlayerLocation
     if not (d and page and not page.flow and not page.unavailable and sc and sc > 0 and view and overlay
         and loc and loc.GetEstimate and loc.ProjectToPage
-        and ns.db and ns.db.showPlayerLoc ~= false and not unitState.edit) then
+        and ns.db and ns.db.showPlayerLoc ~= false and ns.db.indoorGps ~= false and not unitState.edit) then
         DungeonRouteWindow.hidePlayerLoc2D()
         if playerLocDriver2D then playerLocDriver2D:Hide() end
         return
@@ -4543,7 +7149,7 @@ function DungeonRouteWindow.plotPlayerLoc2D(d, page, sc, fromTick)
     if not playerMarker2D and CreateFrame then
         playerRing2D, playerMarker2D = DungeonRouteWindow.createPlayerLocWidgets(overlay, overlay:GetFrameLevel() + 7)
         playerMarker2D:SetScript("OnMouseUp", function(_, button)
-            if button == "LeftButton" and IsShiftKeyDown and IsShiftKeyDown() then
+            if button == "RightButton" or (button == "LeftButton" and IsShiftKeyDown and IsShiftKeyDown()) then
                 DungeonRouteWindow.pathClick(button)
             end
         end)
@@ -4554,25 +7160,102 @@ function DungeonRouteWindow.plotPlayerLoc2D(d, page, sc, fromTick)
         playerLocDriver2D:SetScript("OnUpdate", function(self, elapsed)
             self.wait = self.wait - elapsed
             if self.wait > 0 then return end
-            self.wait = 0.08
+            self.wait = 0.033
             local vd = unitState.viewed
             if not (vd and vd == unitState.current and last2DLocPage and last2DLocSc) then
                 self:Hide()
                 return
             end
             if ns.Map3D and ns.Map3D.Active and ns.Map3D.Active(vd) then return end
+            if ns.OfficialMapView and ns.OfficialMapView.Active and ns.OfficialMapView.Active(vd) then return end
             if ns.PlayerLocation and ns.PlayerLocation.Step then
                 ns.PlayerLocation.Step()
             end
             DungeonRouteWindow.plotPlayerLoc2D(vd, last2DLocPage, last2DLocSc, true)
+            if DungeonRouteWindow.refreshCardNavInfo then
+                DungeonRouteWindow.refreshCardNavInfo(vd)
+            end
         end)
     end
     if playerLocDriver2D then playerLocDriver2D:Show() end
 
-    local nav = loc.GetNavPath and loc.GetNavPath(d)
-    local useDirU = (nav and nav.dirU) or est.dirU
-    local useDirV = (nav and nav.dirV) or est.dirV
+    local curPageKey = (page and page.key) or unitState.shownPage
+    local validAutoEst = (est.source == "gps3d" or est.free2d == true)
+        and est.page and est.page ~= "all"
+    local canAutoFloor = validAutoEst and ns.db and ns.db.autoFloor and not unitState.pageManual and not unitState.targetStep
+    local canFollowFloor = est.page and est.page ~= "all"
+        and ns.db and ns.db.followPlayer == true and not (canvasFrame and canvasFrame.pan)
+        and curPageKey ~= "all"
+    local floorSwitch = false
+    if canAutoFloor or canFollowFloor then
+        if curPageKey == est.page then
+            DungeonRouteWindow.pendingAutoFloorPage = nil
+            DungeonRouteWindow.pendingAutoFloorAt = nil
+        else
+            local geo = DungeonRouteWindow.resolveDungeonFloorGeometry(d)
+            if geo and DungeonRouteWindow.resolvePageByKey(geo, est.page) then
+                if not curPageKey then
+                    DungeonRouteWindow.pendingAutoFloorPage = nil
+                    DungeonRouteWindow.pendingAutoFloorAt = nil
+                    floorSwitch = true
+                elseif DungeonRouteWindow.pendingAutoFloorPage ~= est.page then
+                    DungeonRouteWindow.pendingAutoFloorPage = est.page
+                    DungeonRouteWindow.pendingAutoFloorAt = now
+                elseif (now - (DungeonRouteWindow.pendingAutoFloorAt or now)) >= AUTO_FLOOR_DEBOUNCE then
+                    DungeonRouteWindow.pendingAutoFloorPage = nil
+                    DungeonRouteWindow.pendingAutoFloorAt = nil
+                    floorSwitch = true
+                end
+            else
+                DungeonRouteWindow.pendingAutoFloorPage = nil
+                DungeonRouteWindow.pendingAutoFloorAt = nil
+            end
+        end
+    elseif DungeonRouteWindow.pendingAutoFloorPage then
+        DungeonRouteWindow.pendingAutoFloorPage = nil
+        DungeonRouteWindow.pendingAutoFloorAt = nil
+    end
+    if floorSwitch then
+        unitState.page, unitState.pageManual = est.page, false
+        last2DLocLeg, last2DLocDist = est.leg, est.distYd
+        last2DLocU, last2DLocV = est.u, est.v
+        if fromTick and ns.RefreshMap then
+            ns.RefreshMap(true)
+            return
+        end
+    end
+
+    local useLiveDir = (est.source == "gps3d" or est.liveFacing == true)
+    local nav = nil
+    if not (useLiveDir and est.dirU and est.dirV) and loc.GetNavPath then
+        nav = loc.GetNavPath(d)
+    end
+    local useDirU = (useLiveDir and est.dirU) or (nav and nav.dirU) or est.dirU
+    local useDirV = (useLiveDir and est.dirV) or (nav and nav.dirV) or est.dirV
     local pu, pv, dirU, dirV = loc.ProjectToPage(d, page.key, est.page, est.u, est.v, useDirU, useDirV)
+    if fromTick and ns.db and ns.db.followPlayer == true and not (canvasFrame and canvasFrame.pan) then
+        if pu and pv then
+            local navKey = DungeonRouteWindow._lastNavKey
+            if DungeonRouteWindow._lastNavDKey ~= d.key or DungeonRouteWindow._lastNavPKey ~= page.key or not navKey then
+                navKey = d.key .. "/" .. page.key
+                DungeonRouteWindow._lastNavDKey = d.key
+                DungeonRouteWindow._lastNavPKey = page.key
+                DungeonRouteWindow._lastNavKey = navKey
+            end
+            local curNav = navigation[navKey]
+            if curNav and curNav.zoom and curNav.zoom > 1.02 then
+                local dx, dy = pu - (curNav.x or pu), pv - (curNav.y or pv)
+                local screenErrSq = (dx * sc) * (dx * sc) + (dy * sc) * (dy * sc)
+                if screenErrSq >= 100.0 and (now == 0 or not DungeonRouteWindow.last2DPanAt or (now - DungeonRouteWindow.last2DPanAt) >= 0.066) then
+                    DungeonRouteWindow.last2DPanAt = now
+                    curNav.x = (curNav.x or pu) + dx * 0.15
+                    curNav.y = (curNav.y or pv) + dy * 0.15
+                    ns.RefreshMap(true)
+                    return
+                end
+            end
+        end
+    end
     if pu and pv and pu >= view[1] and pu <= view[1] + view[3] and pv >= view[2] and pv <= view[2] + view[4] then
         local ax, ay = (pu - view[1]) * sc, -(pv - view[2]) * sc
         local pageScale = 1
@@ -4582,18 +7265,37 @@ function DungeonRouteWindow.plotPlayerLoc2D(d, page, sc, fromTick)
         end
         local diam = (est.radiusYd or 12) * (est.pxPerYd or 1.5) * pageScale * sc * 2
         local rot = math.atan2(-(dirU or 0), -(dirV or -1))
-        DungeonRouteWindow.stylePlayerLocWidgets(playerRing2D, playerMarker2D, canvasFrame, ax, ay, diam, rot, est)
+        local isClose = est.close == true
+        local changed = (not fromTick) or (not playerMarker2D:IsShown())
+            or (not DungeonRouteWindow._loc2dAx)
+            or math.abs(ax - DungeonRouteWindow._loc2dAx) >= 0.35
+            or math.abs(ay - (DungeonRouteWindow._loc2dAy or 0)) >= 0.35
+            or math.abs(rot - (DungeonRouteWindow._loc2dRot or 0)) >= 0.015
+            or math.abs(diam - (DungeonRouteWindow._loc2dDiam or 0)) >= 0.5
+            or (DungeonRouteWindow._loc2dClose ~= isClose)
+        if changed then
+            DungeonRouteWindow._loc2dAx, DungeonRouteWindow._loc2dAy = ax, ay
+            DungeonRouteWindow._loc2dRot, DungeonRouteWindow._loc2dDiam = rot, diam
+            DungeonRouteWindow._loc2dClose = isClose
+            DungeonRouteWindow.stylePlayerLocWidgets(playerRing2D, playerMarker2D, canvasFrame, ax, ay, diam, rot, est)
+        end
     else
         playerRing2D:Hide()
         playerMarker2D:Hide()
+        DungeonRouteWindow._loc2dAx = nil
     end
 
     local shownPeers = 0
     if loc.GetPartyEstimates and ns.db.sharePlayerLoc ~= false then
         local peers, pCount = loc.GetPartyEstimates(d)
-        for i = 1, pCount do
+        for i = 1, (pCount or 0) do
             local peer = peers[i]
-            local xu, xv = loc.ProjectToPage(d, page.key, peer.page, peer.u, peer.v, 1, 0)
+            local hasDir = (peer.dirU ~= nil and peer.dirV ~= nil) or (peer.heading ~= nil)
+            local rawDU, rawDV = peer.dirU, peer.dirV
+            if (rawDU == nil or rawDV == nil) and peer.heading ~= nil then
+                rawDU, rawDV = -math.sin(peer.heading), -math.cos(peer.heading)
+            end
+            local xu, xv, xdu, xdv = loc.ProjectToPage(d, page.key, peer.page, peer.u, peer.v, rawDU or 1, rawDV or 0)
             if xu and xv and xu >= view[1] and xu <= view[1] + view[3] and xv >= view[2] and xv <= view[2] + view[4] then
                 shownPeers = shownPeers + 1
                 local dot = partyDots2D[shownPeers]
@@ -4601,20 +7303,34 @@ function DungeonRouteWindow.plotPlayerLoc2D(d, page, sc, fromTick)
                     dot = DungeonRouteWindow.createPartyLocDot(overlay, overlay:GetFrameLevel() + 7)
                     partyDots2D[shownPeers] = dot
                 end
-                DungeonRouteWindow.stylePartyLocDot(dot, canvasFrame, (xu - view[1]) * sc, -(xv - view[2]) * sc, peer)
+                local rot = hasDir and math.atan2(-(xdu or rawDU or 0), -(xdv or rawDV or -1)) or nil
+                DungeonRouteWindow.stylePartyLocDot(dot, canvasFrame, (xu - view[1]) * sc, -(xv - view[2]) * sc, peer, rot)
             end
         end
     end
     for i = shownPeers + 1, #partyDots2D do partyDots2D[i]:Hide() end
 
-    if last2DLocLeg ~= est.leg or not last2DLocDist or math.abs(est.distYd - last2DLocDist) >= 8 then
-        last2DLocLeg, last2DLocDist = est.leg, est.distYd
-        if fromTick and ns.RefreshMap then ns.RefreshMap(true) end
+    local latMoved = (est.source == "gps3d" or est.free2d == true)
+        and (not last2DLocU or math.abs((est.u or 0) - last2DLocU) >= 14 or math.abs((est.v or 0) - last2DLocV) >= 14)
+    if latMoved or last2DLocLeg ~= est.leg or not last2DLocDist or math.abs((est.distYd or 0) - last2DLocDist) >= 10 then
+        if not fromTick or now == 0 or not DungeonRouteWindow.last2DRedrawAt or (now - DungeonRouteWindow.last2DRedrawAt) >= 0.22 then
+            last2DLocLeg, last2DLocDist = est.leg, est.distYd
+            last2DLocU, last2DLocV = est.u, est.v
+            if fromTick and DungeonRouteWindow.plotPath then
+                DungeonRouteWindow.last2DRedrawAt = now
+                DungeonRouteWindow.plotPath(d, page, sc, ns.ResolveNextIncompleteStep(d))
+            end
+        end
     end
 end
 
 function DungeonRouteWindow.dismissMapLayer()
-    for _, resolvedValue in ipairs(markers) do resolvedValue:Hide(); resolvedValue.leader:Hide() end
+    for _, resolvedValue in ipairs(markers) do
+        if resolvedValue.SetScale then pcall(resolvedValue.SetScale, resolvedValue, 1.0) end
+        resolvedValue._savedLevel = false
+        resolvedValue:Hide()
+        resolvedValue.leader:Hide()
+    end
     for _, resolvedValue in ipairs(alts) do resolvedValue:Hide() end
     for _, resolvedValue in ipairs(links) do resolvedValue:Hide();resolvedValue.leader:Hide() end
     for _, resolvedValue in ipairs(portalMarks) do resolvedValue:Hide() end
@@ -4622,6 +7338,7 @@ function DungeonRouteWindow.dismissMapLayer()
     for _, matchRef in ipairs(masks) do matchRef.outer:Hide(); matchRef.inner:Hide() end
     for _, ln in ipairs(pathLines) do ln:Hide() end
     pathFlow = nil
+    if pathFlowDriver then pathFlowDriver:Hide() end
     for _, dot in ipairs(pathDots) do dot.back:Hide(); dot.core:Hide() end
     pathHits.n = 0
     entranceMark:Hide()
@@ -4685,11 +7402,22 @@ end
 
 local lootFrom
 
+function DungeonRouteWindow.resolveLootFilterLabel()
+    local mode = ns.ForeverCompanion and ns.ForeverCompanion.lootFilter or "all"
+    if mode == "usable" and rawget(L, "LOOT_FILTER_CLASS") then return L.LOOT_FILTER_CLASS end
+    if mode == "wish" and rawget(L, "LOOT_FILTER_WISH") then return L.LOOT_FILTER_WISH end
+    if mode == "all" and rawget(L, "LOOT_FILTER_ALL") then return L.LOOT_FILTER_ALL end
+    if ns.ForeverCompanion and ns.ForeverCompanion.GetLootFilterLabel then
+        return ns.ForeverCompanion.GetLootFilterLabel(mode)
+    end
+    return rawget(L, "LOOT_FILTER_ALL") or "All"
+end
+
 function DungeonRouteWindow.plotLoot(ids, label, from)
     lootFrom = from
     local filterActive = ns.ForeverCompanion and ns.ForeverCompanion.lootFilter ~= "all"
-    if lootBar and lootBar.filterBtn and ns.ForeverCompanion then
-        lootBar.filterBtn:SetText(ns.ForeverCompanion.GetLootFilterLabel())
+    if lootBar and lootBar.filterBtn then
+        lootBar.filterBtn:SetText(DungeonRouteWindow.resolveLootFilterLabel())
     end
     if (not ids or #ids == 0) and not filterActive then lootBar:Hide(); return 0 end
     ids = ids or {}
@@ -4697,7 +7425,10 @@ function DungeonRouteWindow.plotLoot(ids, label, from)
     local perRow = math.floor(LIST_CONTENT_W / 24)
     local settled, grandTotal = ns.ItemProgress(ids)
     if settled < grandTotal then label = label .. (" |cff66b3ff%s|r"):format(L.ITEMS_LOADING:format(settled, grandTotal)) end
-    local labelHeight = DungeonRouteWindow.resolveTextHeight(lootLabel, label, LIST_CONTENT_W - 8)
+    local filterW = (lootBar and lootBar.filterBtn and (not lootBar.filterBtn.IsShown or lootBar.filterBtn:IsShown()))
+        and (DungeonRouteWindow.getSafeFrameWidth(lootBar.filterBtn, 54) + 10) or 4
+    local labelW = math.max(80, LIST_CONTENT_W - 4 - filterW)
+    local labelHeight = math.max(20, DungeonRouteWindow.resolveTextHeight(lootLabel, label, labelW))
     for entryKey, entityID in ipairs(ids) do
         local buttonWidget = DungeonRouteWindow.resolveLootBtn(entryKey)
         buttonWidget.id = entityID
@@ -4725,6 +7456,51 @@ end
 
 function DungeonRouteWindow.dismissTrashBtns() for _, buttonWidget in ipairs(trashBtns) do buttonWidget:Hide() end end
 
+function DungeonRouteWindow.alignRouteRow(rowEntry, rowH, textH, usePortrait, done)
+    local singleLine = (textH or 12) <= 16
+    local lineCY = singleLine and (-math.floor(rowH * 0.5 + 0.5)) or -10
+    local iconCX = 10
+    local pBg = rawget(rowEntry, "pBg")
+    local pRing = rawget(rowEntry, "pRing")
+    if usePortrait and pBg then
+        pBg:ClearAllPoints()
+        pBg:SetPoint("CENTER", rowEntry, "TOPLEFT", iconCX, lineCY)
+    end
+    rowEntry.mark:ClearAllPoints()
+    rowEntry.mark:SetPoint("CENTER", rowEntry, "TOPLEFT", iconCX, lineCY)
+    rowEntry.dot:ClearAllPoints()
+    rowEntry.dot:SetPoint("CENTER", rowEntry, "TOPLEFT", iconCX, lineCY)
+    rowEntry.check:ClearAllPoints()
+    if usePortrait and done and pRing then
+        rowEntry.check:SetSize(10, 10)
+        if rowEntry.check.SetDrawLayer then rowEntry.check:SetDrawLayer("OVERLAY", 3) end
+        rowEntry.check:SetPoint("CENTER", pRing, "BOTTOMRIGHT", -2, 2)
+    else
+        rowEntry.check:SetSize(13, 13)
+        if rowEntry.check.SetDrawLayer then rowEntry.check:SetDrawLayer("OVERLAY", 2) end
+        rowEntry.check:SetPoint("CENTER", rowEntry, "TOPLEFT", iconCX, lineCY)
+    end
+    rowEntry.num:ClearAllPoints()
+    rowEntry.num:SetSize(16, 14)
+    rowEntry.num:SetPoint("LEFT", rowEntry, "TOPLEFT", 20, lineCY)
+    rowEntry.kicon:ClearAllPoints()
+    rowEntry.kicon:SetSize(13, 13)
+    rowEntry.kicon:SetPoint("CENTER", rowEntry, "TOPLEFT", 28, lineCY)
+    rowEntry.name:ClearAllPoints()
+    if singleLine then
+        if rowEntry.name.SetJustifyV then rowEntry.name:SetJustifyV("MIDDLE") end
+        rowEntry.name:SetPoint("LEFT", rowEntry, "TOPLEFT", 40, lineCY)
+    else
+        if rowEntry.name.SetJustifyV then rowEntry.name:SetJustifyV("TOP") end
+        rowEntry.name:SetPoint("TOPLEFT", rowEntry, "TOPLEFT", 40, -3)
+    end
+    rowEntry.tag:ClearAllPoints()
+    rowEntry.tag:SetHeight(14)
+    rowEntry.tag:SetPoint("RIGHT", rowEntry, "TOPRIGHT", -2, lineCY)
+    rowEntry._lineCY = lineCY
+    rowEntry._iconCX = iconCX
+end
+
 function DungeonRouteWindow.plotRouteList(d, nextIndex)
     DungeonRouteWindow.beginList(d, "route")
     DungeonRouteWindow.dismissTrashBtns()
@@ -4749,6 +7525,9 @@ function DungeonRouteWindow.plotRouteList(d, nextIndex)
         rowEntry:ClearAllPoints()
         rowEntry:SetPoint("TOPLEFT", 0, coordY)
         rowEntry.check:Hide(); rowEntry.kicon:Hide()
+        if rawget(rowEntry, "pBg") then rowEntry.pBg:Hide() end
+        if rawget(rowEntry, "pTex") then rowEntry.pTex:Hide() end
+        if rawget(rowEntry, "pRing") then rowEntry.pRing:Hide() end
         rowEntry.num:SetText("")
         local doorOk = false
         for _, name in ipairs(DOOR_ATLAS) do
@@ -4770,8 +7549,10 @@ function DungeonRouteWindow.plotRouteList(d, nextIndex)
         rowEntry.tag:SetText(tagText)
         local tagWidth = tagText ~= "" and math.min(84, DungeonRouteWindow.getSafeStringWidth(rowEntry.tag, 36)) or 0
         rowEntry.tag:SetWidth(tagWidth)
-        local rowH = math.max(17, DungeonRouteWindow.resolveTextHeight(rowEntry.name, L.LEG_ENTRANCE, LIST_CONTENT_W - 43 - tagWidth) + 4)
+        local textH = DungeonRouteWindow.resolveTextHeight(rowEntry.name, L.LEG_ENTRANCE, math.max(60, LIST_CONTENT_W - 46 - tagWidth))
+        local rowH = math.max(19, textH + 5)
         rowEntry:SetHeight(rowH)
+        DungeonRouteWindow.alignRouteRow(rowEntry, rowH, textH, false, false)
         coordY = coordY - rowH
         rowEntry.bg:Hide()
         rowEntry:Show()
@@ -4793,17 +7574,89 @@ function DungeonRouteWindow.plotRouteList(d, nextIndex)
             local themeColor = CAT[DungeonRouteWindow.resolveCategory(step)]
             local rbn, ric = ns.ResolveBossEncounterOrderIndex(d, index), ns.ResolveStepCategoryIcon(step)
             rowEntry.num:SetText(rbn and tostring(rbn) or "")
-            local rowAtlas = step.kind ~= "fork" and DungeonRouteWindow.setMarkAtlas(rowEntry.mark, DungeonRouteWindow.markAtlasFor(step))
-            if rowAtlas then
-                rowEntry.mark:SetDesaturated(done and true or false)
-                if done then rowEntry.mark:SetVertexColor(0.6, 0.6, 0.6, 1) end
-                rowEntry.mark:SetAlpha(done and 0.5 or 1)
-                rowEntry.mark:Show(); rowEntry.dot:Hide(); rowEntry.kicon:Hide()
-            else
-                rowEntry.mark:Hide()
-                rowEntry.dot:SetVertexColor(themeColor[1], themeColor[2], themeColor[3], 1)
-                rowEntry.dot:SetShown(not done and step.kind ~= "fork")
-                if not rbn and ric then rowEntry.kicon:SetTexture(ric); rowEntry.kicon:Show() else rowEntry.kicon:Hide() end
+            local rowTier, rowDispId = DungeonRouteWindow.resolveStepTier(d, index)
+            local useRowPortrait = (rowDispId ~= nil and type(SetPortraitTextureFromCreatureDisplayID) == "function"
+                and (step.kind == "boss" or step.kind == "rare" or step.kind == "npc"))
+            local rowMinH = 19
+            if useRowPortrait then
+                local pBg = rawget(rowEntry, "pBg")
+                local pTex = rawget(rowEntry, "pTex")
+                local pRing = rawget(rowEntry, "pRing")
+                if not pBg and rowEntry.CreateTexture then
+                    pBg = rowEntry:CreateTexture(nil, "BORDER", nil, 1)
+                    pBg:SetTexture(DungeonRouteWindow.MEDALLION_TEX.bg)
+                    rowEntry.pBg = pBg
+                end
+                if not pTex and rowEntry.CreateTexture then
+                    pTex = rowEntry:CreateTexture(nil, "ARTWORK", nil, 2)
+                    if rowEntry.CreateMaskTexture and pTex.AddMaskTexture then
+                        local pm = rowEntry:CreateMaskTexture()
+                        pm:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+                        pm:SetAllPoints(pTex)
+                        pTex:AddMaskTexture(pm)
+                        rowEntry.pMask = pm
+                    else
+                        pTex:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+                    end
+                    rowEntry.pTex = pTex
+                end
+                if not pRing and rowEntry.CreateTexture then
+                    pRing = rowEntry:CreateTexture(nil, "OVERLAY", nil, 1)
+                    rowEntry.pRing = pRing
+                end
+                local pOk = false
+                if pTex then
+                    if rawget(rowEntry, "_portraitModel") == rowDispId then
+                        pOk = true
+                    else
+                        pOk = pcall(SetPortraitTextureFromCreatureDisplayID, pTex, rowDispId)
+                        rowEntry._portraitModel = pOk and rowDispId or false
+                    end
+                end
+                if pOk then
+                    local frSz = (rowTier == "final" and 20) or (rowTier == "boss" and 18) or 16
+                    local faceSz = math.floor(frSz * 0.87 + 0.5)
+                    rowMinH = (rowTier == "final" and 22) or 20
+                    if pBg then
+                        pBg:SetSize(faceSz, faceSz); pBg:Show()
+                    end
+                    pTex:ClearAllPoints(); pTex:SetPoint("CENTER", pBg or rowEntry, "CENTER", 0, 0)
+                    pTex:SetSize(faceSz, faceSz)
+                    if pTex.SetDesaturated then pcall(pTex.SetDesaturated, pTex, done and true or false) end
+                    pTex:SetAlpha(done and 0.72 or 1)
+                    pTex:Show()
+                    if pRing then
+                        pRing:ClearAllPoints(); pRing:SetPoint("CENTER", pTex, "CENTER", 0, 0)
+                        pRing:SetTexture(DungeonRouteWindow.MEDALLION_TEX[rowTier] or DungeonRouteWindow.MEDALLION_TEX.boss)
+                        pRing:SetSize(frSz, frSz)
+                        if pRing.SetDesaturated then pcall(pRing.SetDesaturated, pRing, done and true or false) end
+                        if done then pRing:SetVertexColor(0.58, 0.76, 0.64, 0.92)
+                        elseif rowTier == "npc" then pRing:SetVertexColor(0.54, 0.86, 1.0, 1)
+                        else pRing:SetVertexColor(1, 1, 1, 1) end
+                        pRing:Show()
+                    end
+                    rowEntry.mark:Hide(); rowEntry.dot:Hide(); rowEntry.kicon:Hide()
+                else
+                    useRowPortrait = false
+                end
+            end
+            if not useRowPortrait then
+                rowEntry._portraitModel = false
+                if rawget(rowEntry, "pBg") then rowEntry.pBg:Hide() end
+                if rawget(rowEntry, "pTex") then rowEntry.pTex:Hide() end
+                if rawget(rowEntry, "pRing") then rowEntry.pRing:Hide() end
+                local rowAtlas = step.kind ~= "fork" and DungeonRouteWindow.setMarkAtlas(rowEntry.mark, DungeonRouteWindow.markAtlasFor(step))
+                if rowAtlas then
+                    rowEntry.mark:SetDesaturated(done and true or false)
+                    if done then rowEntry.mark:SetVertexColor(0.6, 0.6, 0.6, 1) end
+                    rowEntry.mark:SetAlpha(done and 0.5 or 1)
+                    rowEntry.mark:Show(); rowEntry.dot:Hide(); rowEntry.kicon:Hide()
+                else
+                    rowEntry.mark:Hide()
+                    rowEntry.dot:SetVertexColor(themeColor[1], themeColor[2], themeColor[3], 1)
+                    rowEntry.dot:SetShown(not done and step.kind ~= "fork")
+                    if not rbn and ric then rowEntry.kicon:SetTexture(ric); rowEntry.kicon:Show() else rowEntry.kicon:Hide() end
+                end
             end
             if done then rowEntry.name:SetTextColor(0.55, 0.55, 0.55)
             elseif index == nextIndex then rowEntry.name:SetTextColor(1, 0.82, 0)
@@ -4816,8 +7669,10 @@ function DungeonRouteWindow.plotRouteList(d, nextIndex)
             rowEntry.tag:SetText(tagText)
             local tagWidth = tagText ~= "" and math.min(92, math.ceil(DungeonRouteWindow.getSafeStringWidth(rowEntry.tag, 36)) + 4) or 0
             rowEntry.tag:SetWidth(tagWidth)
-            local rowH = math.max(17, DungeonRouteWindow.resolveTextHeight(rowEntry.name, translationHelper(step.name), LIST_CONTENT_W - 43 - tagWidth) + 4)
+            local textH = DungeonRouteWindow.resolveTextHeight(rowEntry.name, translationHelper(step.name), math.max(60, LIST_CONTENT_W - 46 - tagWidth))
+            local rowH = math.max(rowMinH, textH + 5)
             rowEntry:SetHeight(rowH)
+            DungeonRouteWindow.alignRouteRow(rowEntry, rowH, textH, useRowPortrait, done)
             coordY = coordY - rowH
             rowEntry.bg:SetShown(unitState.selected == index)
             rowEntry:Show()
@@ -4833,6 +7688,9 @@ function DungeonRouteWindow.plotRouteList(d, nextIndex)
         rowEntry:SetPoint("TOPLEFT", 0, coordY)
         rowEntry.check:Hide()
         rowEntry.mark:Hide()
+        if rawget(rowEntry, "pBg") then rowEntry.pBg:Hide() end
+        if rawget(rowEntry, "pTex") then rowEntry.pTex:Hide() end
+        if rawget(rowEntry, "pRing") then rowEntry.pRing:Hide() end
         rowEntry.dot:SetVertexColor(0.6, 0.6, 0.6, 1); rowEntry.dot:Show()
         rowEntry.num:SetText("")
         rowEntry.kicon:SetTexture(TRASH_ICON); rowEntry.kicon:Show()
@@ -4841,8 +7699,10 @@ function DungeonRouteWindow.plotRouteList(d, nextIndex)
         rowEntry.tag:SetText(L.LOOT .. " " .. #greenVal.loot)
         local tagWidth = math.min(64, DungeonRouteWindow.getSafeStringWidth(rowEntry.tag, 42))
         rowEntry.tag:SetWidth(tagWidth)
-        local rowH = math.max(17, DungeonRouteWindow.resolveTextHeight(rowEntry.name, translationHelper(greenVal.name), LIST_CONTENT_W - 43 - tagWidth) + 4)
+        local textH = DungeonRouteWindow.resolveTextHeight(rowEntry.name, translationHelper(greenVal.name), math.max(60, LIST_CONTENT_W - 46 - tagWidth))
+        local rowH = math.max(19, textH + 5)
         rowEntry:SetHeight(rowH)
+        DungeonRouteWindow.alignRouteRow(rowEntry, rowH, textH, false, false)
         coordY = coordY - rowH
         rowEntry.bg:SetShown(unitState.cardTrash == gkVal)
         rowEntry:Show()
@@ -4865,7 +7725,7 @@ function DungeonRouteWindow.plotRouteList(d, nextIndex)
         local tip = translationHelper(step.tip)
         if tip and tip ~= "" then text = text .. "\n" .. tip end
         local tactic = DungeonRouteWindow.resolveStepTactic(d, step, tip)
-        if tactic then text = text .. "\n|cff9fe6b8핵심 공략:|r " .. tactic end
+        if tactic then text = text .. "\n|cff9fe6b8" .. (L.TACTIC_PREFIX or "핵심 공략:") .. "|r " .. tactic end
         local bossArea = ns.BossAreas and ns.BossAreas.stepArea(d, step)
         if bossArea then text = text .. "\n|cff8cccff" .. L.BOSS_AREA:format(bossArea) .. "|r" end
     else
@@ -5043,26 +7903,139 @@ function ns.RefreshMap(mapOnly)
     end
     local nextIndex = ns.ResolveNextIncompleteStep(d)
     local page = DungeonRouteWindow.resolveCurrentPage(d)
-    local is3D = ns.Map3D and ns.Map3D.Active(d)
+    local isOfficial = ns.OfficialMapView and ns.OfficialMapView.Active and ns.OfficialMapView.Active(d) or false
+    local is3D = (not isOfficial) and ns.Map3D and ns.Map3D.Active(d) or false
+    local hide2D = is3D or isOfficial
 
-    if not is3D and page and not page.unavailable and (page.tiles or page.grid) and not DungeonRouteWindow.resolveTileSet(page) then
+    if not hide2D and page and not page.unavailable and (page.tiles or page.grid) and not DungeonRouteWindow.resolveTileSet(page) then
         blizFailed[d.key] = true
         page = DungeonRouteWindow.resolveCurrentPage(d)
     end
     view = DungeonRouteWindow.resolveNavigationView(d, page)
     unitState.shownPage = page and page.key
 
-    zoomReset:SetShown(nav ~= nil and not is3D)
-    if nav then zoomReset:SetText(nav.zoom > 1 and ("%.1f×"):format(nav.zoom) or L.MAP_FIT) end
-    if is3D then orientationBadge:Hide() else DungeonRouteWindow.syncOrientationBadge(page) end
-    local sig = tostring(d) .. (is3D and "3D" or tostring(page)) .. tostring(ns.db.mapSize) .. tostring(ns.db.showList)
+    local isZoomed2D = (nav ~= nil and (nav.zoom or 1) > 1.01)
+    zoomReset:SetShown(isZoomed2D and not hide2D)
+    if nav then zoomReset:SetText(isZoomed2D and ("%.1f×"):format(nav.zoom) or L.MAP_FIT) end
+    if hide2D then orientationBadge:Hide() else DungeonRouteWindow.syncOrientationBadge(page) end
+    local sig = tostring(d) .. (isOfficial and "OFF" or (is3D and "3D" or tostring(page))) .. tostring(ns.db.mapSize) .. tostring(ns.db.showList)
     if containerFrame.layoutSig ~= sig then containerFrame.layoutSig = sig; DungeonRouteWindow.layoutWindowRegions() end
     local sc = DungeonRouteWindow.calculateCanvasScale()
     titleStr:SetText(DungeonRouteWindow.titleText(d))
     if resizeGrip then resizeGrip:SetShown(not ns.db.locked) end
-    local away = unitState.current ~= nil and unitState.current ~= d
-    currentBtn:SetEnabled(away)
-    currentBtn:SetAlpha(away and 1 or 0.45)
+    local hasCurrent = unitState.current ~= nil
+    currentBtn:SetEnabled(hasCurrent)
+    currentBtn:SetAlpha(hasCurrent and 1 or 0.45)
+    if DungeonRouteWindow.listBtn and ns.Skin and ns.Skin.Select then
+        ns.Skin.Select(DungeonRouteWindow.listBtn, ns.db.showList and true or false)
+    end
+    if findMeBtn then
+        local showFind = (unitState.current ~= nil and unitState.current == d)
+        findMeBtn:SetShown(showFind)
+        if DungeonRouteWindow.findMeMenuBtn then DungeonRouteWindow.findMeMenuBtn:SetShown(showFind) end
+        if not showFind and DungeonRouteWindow.findMeMenu then DungeonRouteWindow.findMeMenu:Hide() end
+        if showFind then
+            if DungeonRouteWindow.syncFindMeButton then
+                DungeonRouteWindow.syncFindMeButton()
+            else
+                local lbl = L.BTN_FIND_ME or "Find Me"
+                findMeBtn:SetText(lbl)
+                local fw = (findMeBtn.label and DungeonRouteWindow.getSafeStringWidth and DungeonRouteWindow.getSafeStringWidth(findMeBtn.label, 42)) or (#lbl * 6)
+                findMeBtn:SetWidth(math.max(50, math.min(94, math.ceil(fw) + 14)))
+            end
+        end
+    end
+    if roomBadge then
+        local inCur = (unitState.current ~= nil and unitState.current == d)
+        local roomTxt = nil
+        if inCur then
+            local rawSub = unitState.areaRaw
+            if (not rawSub or rawSub == "") and type(GetSubZoneText) == "function" then
+                local sub = ns.CoerceSafeString and ns.CoerceSafeString(ns.UnwrapSafeValue(GetSubZoneText)) or nil
+                if sub and sub ~= "" and not (ns.IsMainDungeonZone and ns.IsMainDungeonZone(d, ns.Normalize(sub))) then
+                    rawSub = sub
+                end
+            end
+            if (not rawSub or rawSub == "") and type(GetMinimapZoneText) == "function" then
+                local mm = ns.CoerceSafeString and ns.CoerceSafeString(ns.UnwrapSafeValue(GetMinimapZoneText)) or nil
+                if mm and mm ~= "" and not (ns.IsMainDungeonZone and ns.IsMainDungeonZone(d, ns.Normalize(mm))) then
+                    rawSub = mm
+                end
+            end
+            if rawSub and rawSub ~= "" then
+                roomTxt = rawSub
+            elseif unitState.area and unitState.area ~= "" then
+                roomTxt = unitState.area
+            else
+                local geoCur = DungeonRouteWindow.resolveDungeonFloorGeometry(d)
+                local multiFloor = geoCur and geoCur.pages and #geoCur.pages >= 2
+                if multiFloor and page and page.key ~= "all" and page.key ~= "main" and page.name then
+                    roomTxt = translationHelper(page.name)
+                end
+            end
+        end
+        if roomTxt and roomTxt ~= "" then
+            roomBadge.text:SetText(roomTxt)
+            local rw = (DungeonRouteWindow.getSafeStringWidth and DungeonRouteWindow.getSafeStringWidth(roomBadge.text, 48)) or (#roomTxt * 6)
+            local cW = DungeonRouteWindow.getSafeFrameWidth(canvasFrame, (ns.db and ns.db.mapSize) or 380)
+            local anchorLeft = (DungeonRouteWindow.findMeMenuBtn and DungeonRouteWindow.findMeMenuBtn:IsShown() and DungeonRouteWindow.findMeMenuBtn)
+                or (findMeBtn and findMeBtn:IsShown() and findMeBtn) or nil
+            local leftEnd = 5
+            if findMeBtn and findMeBtn:IsShown() then
+                leftEnd = leftEnd + DungeonRouteWindow.getSafeFrameWidth(findMeBtn, 60)
+                if DungeonRouteWindow.findMeMenuBtn and DungeonRouteWindow.findMeMenuBtn:IsShown() then
+                    leftEnd = leftEnd + math.max(0, DungeonRouteWindow.getSafeFrameWidth(DungeonRouteWindow.findMeMenuBtn, 16) - 1)
+                end
+                leftEnd = leftEnd + 4
+            end
+            local hasModeBtn = isOfficial or is3D
+                or (d and ns.Views3D and ns.Views3D[d.key] ~= nil)
+                or (d and ns.OfficialMapView and ns.OfficialMapView.Available and ns.OfficialMapView.Available(d))
+            local rightUsed = 5
+            if hasModeBtn then
+                local mToggle = ns.Map3D and ns.Map3D.GetModeControls and (ns.Map3D.GetModeControls()) or nil
+                local tW = mToggle and DungeonRouteWindow.getSafeFrameWidth(mToggle, 52) or 52
+                rightUsed = rightUsed + math.max(48, tW) + 5
+            end
+            if is3D then
+                rightUsed = rightUsed + 72
+            elseif zoomReset and zoomReset:IsShown() then
+                rightUsed = rightUsed + math.max(46, DungeonRouteWindow.getSafeFrameWidth(zoomReset, 46)) + 5
+            end
+            local availGap = math.floor(cW - leftEnd - rightUsed - 4)
+            if availGap < 46 then
+                roomBadge:Hide()
+            else
+                roomBadge:ClearAllPoints()
+                if anchorLeft then
+                    roomBadge:SetPoint("LEFT", anchorLeft, "RIGHT", 4, 0)
+                else
+                    roomBadge:SetPoint("TOPLEFT", canvasFrame, "TOPLEFT", 5, -5)
+                end
+                roomBadge:SetWidth(math.max(46, math.min(availGap, math.ceil(rw) + 14)))
+                roomBadge:Show()
+            end
+        else
+            roomBadge:Hide()
+        end
+    end
+    if floorModeBtn then
+        local allKey = DungeonRouteWindow.allKey(d)
+        local is3DNoRegions = is3D and not (ns.Map3D and ns.Map3D.HasRegions and ns.Map3D.HasRegions(d))
+        local showFM = (allKey ~= nil and not isOfficial and not is3DNoRegions)
+        floorModeBtn:SetShown(showFM)
+        if showFM then
+            if unitState.shownPage and unitState.shownPage ~= allKey then
+                lastSingleFloor[d.key] = unitState.shownPage
+            end
+            local isAll = (unitState.shownPage == allKey)
+            local lbl = isAll and (L.BTN_FLOOR_LEVELS or "By Floor") or (L.BTN_FLOOR_ALL or "One Plate")
+            floorModeBtn:SetText(lbl)
+            local fw = (floorModeBtn.label and DungeonRouteWindow.getSafeStringWidth and DungeonRouteWindow.getSafeStringWidth(floorModeBtn.label, 40)) or (#lbl * 6)
+            floorModeBtn:SetWidth(math.max(46, math.min(92, math.ceil(fw) + 14)))
+        end
+    end
+    if DungeonRouteWindow.syncOverlayButton then DungeonRouteWindow.syncOverlayButton() end
     if not mapOnly and ns.db.showList then
         local done, grandTotal = ns.ComputeDungeonProgressCounts(d)
 
@@ -5079,9 +8052,9 @@ function ns.RefreshMap(mapOnly)
         if ns.Skin then ns.Skin.Select(tabNotes, tab == "notes") end
     end
 
-    if is3D and map2DLayer:IsShown() then DungeonRouteWindow.dismissMapLayer() end
-    map2DLayer:SetShown(not is3D)
-    if not is3D then
+    if hide2D and map2DLayer:IsShown() then DungeonRouteWindow.dismissMapLayer() end
+    map2DLayer:SetShown(not hide2D)
+    if not hide2D then
         if page then
             if page.unavailable then
                 mapTex:Hide()
@@ -5122,40 +8095,68 @@ function ns.RefreshMap(mapOnly)
     DungeonRouteWindow.syncPathButton(d)
     plotFloors(d, page)
     if ns.Map3D then ns.Map3D.Sync(d, nextIndex) end
+    if ns.OfficialMapView then ns.OfficialMapView.Sync(d) end
     if mapOnly then return end
 
-    local parts = {}
-    if unitState.edit then parts[#parts + 1] = "|cffff5555EDIT|r" end
-    if unitState.current ~= d then parts[#parts + 1] = L.BROWSE_ONLY end
-    if unitState.current == d and page and #(DungeonRouteWindow.resolveDungeonFloorGeometry(d).pages or {}) > 1 then
-        local floor = DungeonRouteWindow.confirmedFloor(d)
-        parts[#parts + 1] = floor and (L.FLOOR_HERE .. " " .. translationHelper(floor.name or floor.key)) or L.FLOOR_UNKNOWN
-        local _, target = DungeonRouteWindow.resolveFloorInfo(d)
-        local goal = DungeonRouteWindow.resolvePageByKey(DungeonRouteWindow.resolveDungeonFloorGeometry(d), target)
-        if goal then parts[#parts + 1] = L.FLOOR_GOAL .. " " .. translationHelper(goal.name or goal.key) end
+    if entranceBtn then
+        local entOn = ns.EntranceActive and ns.EntranceActive() == true
+        if entranceBtn.SetBackdropBorderColor then
+            if entOn then
+                entranceBtn:SetBackdropBorderColor(0.24, 0.88, 0.80, 0.98)
+            else
+                entranceBtn:SetBackdropBorderColor(0.204, 0.298, 0.357, 1.00)
+            end
+        end
+        if ns.Skin and ns.Skin.Select then ns.Skin.Select(entranceBtn, entOn) end
     end
-    if page and page.schematic then parts[#parts + 1] = L.SCHEMATIC end
-    if page and page.flow then parts[#parts + 1] = L.FLOW_ONLY end
-    if page and page.partial then parts[#parts + 1] = L.PARTIAL_MINIMAP end
-    if page and page.approx then parts[#parts + 1] = L.APPROX end
-    if page and page.tiles and d.bliz and d.bliz.preview then parts[#parts + 1] = L.PREVIEW_MAP end
-    footerRegion:SetText(table.concat(parts, " · "))
+    if tacticsBtn then
+        local hasAnyTactic = false
+        if ns.GetRaidTactic and d and type(d.steps) == "table" then
+            for _, stp in ipairs(d.steps) do
+                local ph = ns.GetRaidTactic(d.key, stp.id)
+                if ph and #ph > 0 then hasAnyTactic = true; break end
+            end
+        end
+        local canTactics = hasAnyTactic and ns.RaidTacticsView and type(ns.RaidTacticsView.Toggle) == "function"
+        if tacticsBtn.SetEnabled then tacticsBtn:SetEnabled(canTactics and true or false) end
+        tacticsBtn:SetAlpha(canTactics and 1 or 0.45)
+    end
+    local parts = {}
+    if unitState.edit then parts[#parts + 1] = "|cffff5555[EDIT]|r" end
+    if unitState.current ~= d then parts[#parts + 1] = "|cff9ab0c4" .. L.BROWSE_ONLY .. "|r" end
+    if page and page.schematic then parts[#parts + 1] = "|cffffcc66[" .. L.SCHEMATIC .. "]|r" end
+    if page and page.flow then parts[#parts + 1] = "|cff99bbff[" .. L.FLOW_ONLY .. "]|r" end
+    if page and page.partial then parts[#parts + 1] = "|cffffaa55[" .. L.PARTIAL_MINIMAP .. "]|r" end
+    if page and page.approx then parts[#parts + 1] = "|cffffb866[" .. L.APPROX .. "]|r" end
+    if page and page.tiles and d.bliz and d.bliz.preview then parts[#parts + 1] = "|cff88ddcc[" .. L.PREVIEW_MAP .. "]|r" end
+    footerRegion:SetText(table.concat(parts, "  "))
     plotCard(d)
     DungeonRouteWindow.syncMenu()
     if ns.RefreshHUD then ns.RefreshHUD() end
+    if ns.RefreshFieldMap then ns.RefreshFieldMap() end
 end
 
 function ns.ApplyAlpha()
+    if ns.ApplyFieldMapAlpha then ns.ApplyFieldMapAlpha() end
     if not containerFrame then return end
     local a = tonumber(ns.db.alpha) or 0.94
     if unitState.inCombat and ns.db.combatFade then
-        containerFrame:SetAlpha(math.min(a, tonumber(ns.db.combatAlpha) or 0.45))
+        local combatAlpha = math.min(a, tonumber(ns.db.combatAlpha) or 0.45)
+        containerFrame:SetAlpha(math.max(0.42, combatAlpha))
+        if ns.Skin and ns.Skin.WindowAlpha then
+            ns.Skin.WindowAlpha(containerFrame, combatAlpha)
+            if cardLayout then ns.Skin.WindowAlpha(cardLayout, combatAlpha) end
+            local tb = ns.RaidTacticsView and ns.RaidTacticsView.GetBoard and ns.RaidTacticsView.GetBoard()
+            if tb then ns.Skin.WindowAlpha(tb, combatAlpha) end
+        end
         return
     end
     containerFrame:SetAlpha(1)
     if ns.Skin and ns.Skin.WindowAlpha then
         ns.Skin.WindowAlpha(containerFrame, a)
         if cardLayout then ns.Skin.WindowAlpha(cardLayout, a) end
+        local tb = ns.RaidTacticsView and ns.RaidTacticsView.GetBoard and ns.RaidTacticsView.GetBoard()
+        if tb then ns.Skin.WindowAlpha(tb, a) end
     end
 end
 
@@ -5181,17 +8182,32 @@ function ns.ShowWingPicker(candidates)
     if containerFrame then containerFrame:Hide() end
     if not wingPicker then
         wingPicker = CreateFrame("Frame", "BayzUI_DungeonGuideWingPicker", UIParent, "BackdropTemplate")
+        if type(UISpecialFrames) == "table" then
+            local hasSpecial = false
+            for _, fn in ipairs(UISpecialFrames) do
+                if fn == "BayzUI_DungeonGuideWingPicker" then hasSpecial = true; break end
+            end
+            if not hasSpecial then UISpecialFrames[#UISpecialFrames + 1] = "BayzUI_DungeonGuideWingPicker" end
+        end
         DungeonRouteWindow.applyPanelBackdrop(wingPicker, 0.97)
         wingPicker:SetPoint("CENTER")
         wingPicker:EnableMouse(true)
         ns.UIKit:ElevateModal(wingPicker, 240)
         wingPicker:SetSize(330, 90 + #candidates * 28)
         wingPicker.heading = wingPicker:CreateFontString(nil, "ARTWORK", "GameFontNormal")
-        wingPicker.heading:SetPoint("TOP", 0, -14)
+        wingPicker.heading:SetPoint("TOP", -10, -14)
+        wingPicker.heading:SetWidth(276)
+        wingPicker.heading:SetJustifyH("CENTER")
+        if wingPicker.heading.SetWordWrap then wingPicker.heading:SetWordWrap(false) end
         wingPicker.note = wingPicker:CreateFontString(nil, "ARTWORK", "GameFontHighlightSmall")
         wingPicker.note:SetPoint("BOTTOM", 0, 14)
+        wingPicker.note:SetWidth(306)
+        wingPicker.note:SetJustifyH("CENTER")
+        if wingPicker.note.SetWordWrap then wingPicker.note:SetWordWrap(false) end
         wingPicker.buttons = {}
         local close = DungeonRouteWindow.createStyledButton(wingPicker, "X", 20, nil, function() wingPicker:Hide() end)
+        DungeonRouteWindow.applyCloseButtonTone(close)
+        wingPicker.close = close
         close:SetPoint("TOPRIGHT", -6, -6)
     end
     wingPicker.heading:SetText(L.WING_TITLE)
@@ -5216,19 +8232,23 @@ function ns.HideWingPicker()
 end
 
 function ns.ShowMap(d, auto)
-    if unitState.detectionPending and not unitState.current then
+    if not d and unitState.detectionPending and not unitState.current then
         ns.ShowWingPicker(unitState.detectionPending)
         return
     end
+    if d and wingPicker and wingPicker:IsShown() then wingPicker:Hide() end
     if not containerFrame then DungeonRouteWindow.createPrimaryWidget() end
     local target = d or unitState.viewed or unitState.current or (ns.SuggestDungeon and ns.SuggestDungeon()) or ns.Dungeons[1]
     if target ~= unitState.viewed then
         unitState.selected, unitState.cardTrash, unitState.selectedQuest = nil, nil, nil
         unitState.page, unitState.pageManual = nil, false
+        DungeonRouteWindow.pendingAutoFloorPage, DungeonRouteWindow.pendingAutoFloorAt = nil, nil
     end
     unitState.viewed = target
     containerFrame.autoShown = auto and true or false
     containerFrame:Show()
+    if ns.IndoorGPS and ns.IndoorGPS.SyncActive then ns.IndoorGPS.SyncActive() end
+    if DungeonRouteWindow.probeMissingPortraits then DungeonRouteWindow.probeMissingPortraits(target) end
     ns.RefreshMap()
 end
 
@@ -5248,6 +8268,8 @@ function ns.CycleViewedDungeonRoute(dir)
     unitState.viewed = all[entryIndex]
     unitState.selected, unitState.cardTrash, unitState.selectedQuest = nil, nil, nil
     unitState.page, unitState.pageManual = nil, false
+    DungeonRouteWindow.pendingAutoFloorPage, DungeonRouteWindow.pendingAutoFloorAt = nil, nil
+    if DungeonRouteWindow.probeMissingPortraits then DungeonRouteWindow.probeMissingPortraits(unitState.viewed) end
     ns.RefreshMap()
 end
 
@@ -5259,16 +8281,20 @@ function ns.SetEditMode(on)
 end
 
 function ns.HandleRouteCanvasEditClick(button)
-    if not unitState.edit then return end
+    if not unitState.edit or not canvasFrame then return end
     local d = unitState.viewed
     local index = unitState.selected or ns.ResolveNextIncompleteStep(d)
     if not d or not index then return end
     local step = d.steps[index]
-    local cxVal, cyVal = GetCursorPosition()
-    local stateFlag = canvasFrame:GetEffectiveScale()
+    local cxVal, cyVal = ns.UnwrapSafeValue(GetCursorPosition)
+    cxVal, cyVal = ns.CoerceSafeNumber(cxVal), ns.CoerceSafeNumber(cyVal)
+    local stateFlag = ns.CoerceSafeNumber(ns.UnwrapSafeValue(canvasFrame.GetEffectiveScale, canvasFrame))
+    local left = ns.CoerceSafeNumber(ns.UnwrapSafeValue(canvasFrame.GetLeft, canvasFrame))
+    local top = ns.CoerceSafeNumber(ns.UnwrapSafeValue(canvasFrame.GetTop, canvasFrame))
     local sc = DungeonRouteWindow.calculateCanvasScale()
-    local coordX = math.floor((cxVal / stateFlag - canvasFrame:GetLeft()) / sc + view[1] + 0.5)
-    local coordY = math.floor((canvasFrame:GetTop() - cyVal / stateFlag) / sc + view[2] + 0.5)
+    if not (cxVal and cyVal and stateFlag and stateFlag > 0 and left and top and sc and sc > 0) then return end
+    local coordX = math.floor((cxVal / stateFlag - left) / sc + view[1] + 0.5)
+    local coordY = math.floor((top - cyVal / stateFlag) / sc + view[2] + 0.5)
     if not (d.pages and #d.pages > 0) and not DungeonRouteWindow.useBliz(d) then return end
     local field = DungeonRouteWindow.useBliz(d) and "bpos" or "pos"
     if button == "RightButton" then
@@ -5287,7 +8313,6 @@ ns.CreateStyledButton = DungeonRouteWindow.createStyledButton
 ns.SavePosition = DungeonRouteWindow.persistPosition
 ns.Layout = DungeonRouteWindow.layoutWindowRegions
 ns.GetMapFrame = function() return containerFrame end
-ns.GetEditBtn = function() return editBtn end
 
 DungeonRouteWindow.ResolveFloorEncounterWidgets = ns.ResolveFloorEncounterWidgets
 DungeonRouteWindow.ApplyFrameBackdrop = ns.ApplyFrameBackdrop

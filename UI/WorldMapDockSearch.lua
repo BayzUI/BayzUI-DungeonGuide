@@ -9,14 +9,155 @@ local L, translationHelper = ns.L, ns.GetLocalizedText
 local controls
 ns.worldMapQuery = ""
 
+local PANEL_WIDTH = 300
+local combatResumeFrame
+local pendingButtonArgs
+local pendingPanelAnchor = false
+
+local function inCombat()
+    if type(InCombatLockdown) ~= "function" then return false end
+    local ok, locked = pcall(InCombatLockdown)
+    return ok and locked and true or false
+end
+
+local function hideTooltip()
+    if type(GameTooltip_Hide) == "function" then
+        GameTooltip_Hide()
+    elseif GameTooltip and GameTooltip.Hide then
+        GameTooltip:Hide()
+    end
+end
+
+local function isTooltipOwnedBy(frame)
+    if not (frame and GameTooltip) then return false end
+    if GameTooltip.IsOwned then
+        local ok, owned = pcall(GameTooltip.IsOwned, GameTooltip, frame)
+        if ok then return owned == true end
+    end
+    if GameTooltip.GetOwner then
+        local ok, owner = pcall(GameTooltip.GetOwner, GameTooltip)
+        if ok then return owner == frame end
+    end
+    return false
+end
+
+local function showRowTooltip(self)
+    if not (self and self.dungeon and GameTooltip) then return end
+    local d = self.dungeon
+    local recordEntry = self.entrance
+    GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+    GameTooltip:SetText(translationHelper(ns.EntranceName(d, recordEntry)), 0.918, 0.514, 0.494)
+    if d.levels then
+        GameTooltip:AddLine("Lv " .. d.levels, 0.929, 0.957, 0.969)
+    end
+    if recordEntry and recordEntry.zone then
+        GameTooltip:AddLine(translationHelper(recordEntry.zone) .. (" (%.1f, %.1f)"):format(recordEntry.x or 0, recordEntry.y or 0), 0.655, 0.725, 0.773)
+        if recordEntry.note then GameTooltip:AddLine(translationHelper(recordEntry.note), 0.8, 0.8, 0.8, true) end
+    end
+    local qTotal, qActive, qDone = 0, 0, 0
+    for _, priorityQueue in ipairs(d.quests or {}) do
+        if not ns.IsRouteStepVisibleOnFloor or ns.IsRouteStepVisibleOnFloor(priorityQueue) then
+            qTotal = qTotal + 1
+            local stateEntry = ns.QuestStatus and ns.QuestStatus(priorityQueue.id)
+            if stateEntry == "done" then qDone = qDone + 1
+            elseif stateEntry == "active" then qActive = qActive + 1 end
+        end
+    end
+    if qTotal > 0 and L.WORLD_ROW_QUESTS then
+        GameTooltip:AddLine(L.WORLD_ROW_QUESTS:format(qTotal, qActive, qDone), 0.95, 0.78, 0.35)
+    end
+    if L.WORLD_ROW_HINT then
+        GameTooltip:AddLine(" ")
+        GameTooltip:AddLine(L.WORLD_ROW_HINT, 0.5, 0.8, 1)
+    end
+    GameTooltip:Show()
+end
+
+local function ensureCombatResume()
+    if combatResumeFrame or type(CreateFrame) ~= "function" then return end
+    combatResumeFrame = CreateFrame("Frame")
+    pcall(combatResumeFrame.RegisterEvent, combatResumeFrame, "PLAYER_REGEN_ENABLED")
+    combatResumeFrame:SetScript("OnEvent", function()
+        if inCombat() then return end
+        if pendingButtonArgs then
+            local args = pendingButtonArgs
+            pendingButtonArgs = nil
+            WorldMapDungeonSearch.positionButton(args.c, args.x, args.y, args.save)
+        end
+        if pendingPanelAnchor then
+            pendingPanelAnchor = false
+            if controls and controls.panel then
+                WorldMapDungeonSearch.anchorPanel(controls)
+                if controls.panel:IsShown() then
+                    ns.RefreshWorldMapControls()
+                end
+            end
+        end
+    end)
+end
+
+function WorldMapDungeonSearch.anchorPanel(c)
+    if not (c and c.panel and c.button) then return end
+    if inCombat() then
+        pendingPanelAnchor = true
+        ensureCombatResume()
+        return
+    end
+    if c.panel.SetClampedToScreen then
+        c.panel:SetClampedToScreen(true)
+    end
+    local btnCX, btnCY = ns.UnwrapSafeValue(c.button.GetCenter, c.button)
+    btnCX, btnCY = ns.CoerceSafeNumber(btnCX), ns.CoerceSafeNumber(btnCY)
+    local mapFrame = WorldMapFrame
+    local mapCX, mapCY
+    if mapFrame and mapFrame.GetCenter then
+        mapCX, mapCY = ns.UnwrapSafeValue(mapFrame.GetCenter, mapFrame)
+        mapCX, mapCY = ns.CoerceSafeNumber(mapCX), ns.CoerceSafeNumber(mapCY)
+    end
+    local btnScale = ns.CoerceSafeNumber(ns.UnwrapSafeValue(c.button.GetEffectiveScale, c.button))
+    local mapScale = mapFrame and ns.CoerceSafeNumber(ns.UnwrapSafeValue(mapFrame.GetEffectiveScale, mapFrame))
+    if btnCX and mapCX and btnScale and btnScale > 0 and mapScale and mapScale > 0 then
+        btnCX = btnCX * btnScale
+        mapCX = mapCX * mapScale
+        if btnCY and mapCY then
+            btnCY = btnCY * btnScale
+            mapCY = mapCY * mapScale
+        end
+    end
+    local openLeft = false
+    if btnCX and mapCX then
+        openLeft = btnCX > mapCX
+    elseif c.buttonX and c.container then
+        local cw = ns.CoerceSafeNumber(ns.UnwrapSafeValue(c.container.GetWidth, c.container))
+        if cw and cw > 0 then
+            openLeft = c.buttonX > (cw * 0.5)
+        end
+    end
+    c.panel:ClearAllPoints()
+    if openLeft then
+        c.panel:SetPoint("TOPRIGHT", c.button, "TOPLEFT", -6, 0)
+    elseif btnCY and mapCY and btnCY > mapCY then
+        c.panel:SetPoint("TOPLEFT", c.button, "TOPRIGHT", 6, 0)
+    else
+        c.panel:SetPoint("BOTTOMLEFT", c.button, "BOTTOMRIGHT", 6, 0)
+    end
+end
+
 function WorldMapDungeonSearch.hasAutoAlign()
     return not ns.db or ns.db.worldMapAutoAlign ~= false
 end
 
 function WorldMapDungeonSearch.positionButton(c, x, y, save)
+    if not (c and c.button) then return end
+    if inCombat() then
+        pendingButtonArgs = { c = c, x = x, y = y, save = save }
+        ensureCombatResume()
+        return
+    end
     local dock = _G.BayzUIWorldMapDock
     local container = (dock and dock:GetCanvas()) or c.container
     c.container = container
+    if not container then return end
     if dock and dock.NormalizeButtonParent then
         dock:NormalizeButtonParent(c.button, container)
     end
@@ -27,7 +168,7 @@ function WorldMapDungeonSearch.positionButton(c, x, y, save)
         dock:Layout()
         return
     end
-    local coordPos = ns.db.frames.worldMapTools or {}
+    local coordPos = (ns.db and ns.db.frames and ns.db.frames.worldMapTools) or {}
     x = x or (ns.CoerceSafeNumber(coordPos.x) or 0.04) * boxWidth
     y = y or (ns.CoerceSafeNumber(coordPos.y) or 0.22) * headerBar
     local mxVal, myVal = math.min(18, boxWidth / 2), math.min(18, headerBar / 2)
@@ -35,7 +176,13 @@ function WorldMapDungeonSearch.positionButton(c, x, y, save)
     c.button:SetSize(28, 28)
     c.button:ClearAllPoints(); c.button:SetPoint("CENTER", container, "BOTTOMLEFT", x, y)
     c.buttonX, c.buttonY = x, y
-    if save then ns.db.frames.worldMapTools = {x = x / boxWidth, y = y / headerBar} end
+    if save and ns.db then
+        ns.db.frames = ns.db.frames or {}
+        ns.db.frames.worldMapTools = {x = x / boxWidth, y = y / headerBar}
+    end
+    if c.panel and c.panel:IsShown() then
+        WorldMapDungeonSearch.anchorPanel(c)
+    end
 end
 
 function WorldMapDungeonSearch.resolveCursor(c)
@@ -78,14 +225,16 @@ end
 
 function WorldMapDungeonSearch.launchDungeonOnWorldMap(d, entrance)
     if not d then return end
-    local recordEntry = entrance or ns.EntranceArrowNavigator.resolveDungeonEntrancePoint(d)
+    local recordEntry = entrance
+        or (ns.EntranceArrowNavigator and ns.EntranceArrowNavigator.resolveDungeonEntrancePoint and ns.EntranceArrowNavigator.resolveDungeonEntrancePoint(d))
+        or (ns.GetDungeonEntrances and ns.GetDungeonEntrances(d))
     if not recordEntry then return end
     local entityID, x, y = ns.CoerceSafeNumber(recordEntry.map), ns.CoerceSafeNumber(recordEntry.x), ns.CoerceSafeNumber(recordEntry.y)
     if not entityID or entityID <= 0 or not x or not y or x < 0 or x > 100 or y < 0 or y > 100 then return end
     local apiInfo = ns.UnwrapSafeValue(C_Map and C_Map.GetMapInfo, entityID)
     if not ns.IsReadableValue(apiInfo) or type(apiInfo) ~= "table" then return end
 
-    if ns.InCombat() then return end
+    if inCombat() or (ns.InCombat and ns.InCombat()) then return end
 
     if ns.GamePad and ns.GamePad.IsActive() then return end
 
@@ -170,6 +319,11 @@ local VISIBLE_DUNGEON_ROWS = 6
 function ns.RefreshWorldMapControls()
     if not controls then return end
     if not controls.panel:IsShown() then return end
+    if inCombat() then
+        pendingPanelAnchor = true
+        ensureCombatResume()
+        return
+    end
     local c = controls
     c.title:SetText("BayzUI - Dungeon Guide")
     if c.cfgBtn then c.cfgBtn:SetText(L.BTN_MENU) end
@@ -202,16 +356,26 @@ function ns.RefreshWorldMapControls()
     for index = 1, VISIBLE_DUNGEON_ROWS do
         local rowEntry = c.rows[index]
         local d = matches[c.scrollOffset + index]
+        local prevD, prevE = rowEntry.dungeon, rowEntry.entrance
+        local nextE = d and entrances[c.scrollOffset + index] or nil
         if d then
             rowEntry:SetPoint("RIGHT", maxScroll > 0 and -12 or -6, 0)
             rowEntry.dungeon = d
-            rowEntry.entrance = entrances[c.scrollOffset + index]
+            rowEntry.entrance = nextE
             local name = translationHelper(ns.EntranceName(d, rowEntry.entrance))
             rowEntry.name:SetText(name)
             rowEntry.lvl:SetText(d.levels or "")
             rowEntry:Show()
+            if isTooltipOwnedBy(rowEntry) and (prevD ~= d or prevE ~= nextE) then
+                if rowEntry.IsMouseOver and rowEntry:IsMouseOver() then
+                    showRowTooltip(rowEntry)
+                else
+                    hideTooltip()
+                end
+            end
         else
             rowEntry.dungeon, rowEntry.entrance = nil, nil
+            if isTooltipOwnedBy(rowEntry) then hideTooltip() end
             rowEntry:Hide()
         end
     end
@@ -253,20 +417,24 @@ function ns.CreateWorldMapControls()
     c.button:SetScript("OnMouseDown", function() c.ignoreClick = nil end)
     c.button:SetScript("OnClick", function(_, button)
         if c.ignoreClick then c.ignoreClick = nil; return end
+        if inCombat() or (ns.InCombat and ns.InCombat()) then return end
         if button == "RightButton" then
-            ns.db.worldMapAutoAlign = true
-            if ns.db.frames then ns.db.frames.worldMapTools = nil end
+            if ns.db then
+                ns.db.worldMapAutoAlign = true
+                if ns.db.frames then ns.db.frames.worldMapTools = nil end
+            end
             if _G.BayzUIWorldMapDock then _G.BayzUIWorldMapDock:Layout() end
             ns.RefreshWorldMapControls()
             return
         end
-        GameTooltip_Hide()
+        hideTooltip()
         if c.panel:IsShown() then
             c.panel:Hide()
         else
             if _G.BayzUIWorldMapDock and _G.BayzUIWorldMapDock.CloseOthers then
                 _G.BayzUIWorldMapDock:CloseOthers("BayzUI_DungeonGuide")
             end
+            WorldMapDungeonSearch.anchorPanel(c)
             c.panel:Show()
         end
     end)
@@ -283,8 +451,9 @@ function ns.CreateWorldMapControls()
         end
         GameTooltip:Show()
     end)
-    c.button:SetScript("OnLeave", GameTooltip_Hide)
+    c.button:SetScript("OnLeave", hideTooltip)
     c.button:SetScript("OnDragStart", function(self)
+        if inCombat() then return end
         local dock = _G.BayzUIWorldMapDock
         local x, y = WorldMapDungeonSearch.resolveCursor(c)
         if not x then return end
@@ -298,24 +467,39 @@ function ns.CreateWorldMapControls()
         c.dragX, c.dragY = btnCX - x, btnCY - y
         WorldMapDungeonSearch.positionButton(c, btnCX, btnCY, true)
         if WorldMapDungeonSearch.hasAutoAlign() then
-            ns.db.worldMapAutoAlign = false
+            if ns.db then ns.db.worldMapAutoAlign = false end
             if dock then dock:Layout() end
         end
-        c.ignoreClick = true; c.panel:Hide(); GameTooltip_Hide()
-        self:SetScript("OnUpdate", function()
+        c.ignoreClick = true; c.panel:Hide(); hideTooltip()
+        self:SetScript("OnUpdate", function(btn)
+            if inCombat() then
+                btn:SetScript("OnUpdate", nil)
+                pendingButtonArgs = { c = c, x = c.buttonX, y = c.buttonY, save = true }
+                ensureCombatResume()
+                return
+            end
             local cxVal, cyVal = WorldMapDungeonSearch.resolveCursor(c)
             if cxVal then WorldMapDungeonSearch.positionButton(c, cxVal + c.dragX, cyVal + c.dragY, true) end
         end)
     end)
     c.button:SetScript("OnDragStop", function(self)
         self:SetScript("OnUpdate", nil)
+        if inCombat() then
+            pendingButtonArgs = { c = c, x = c.buttonX, y = c.buttonY, save = true }
+            ensureCombatResume()
+            return
+        end
         WorldMapDungeonSearch.positionButton(c, c.buttonX, c.buttonY, true)
         if _G.BayzUIWorldMapDock then _G.BayzUIWorldMapDock:Layout() end
     end)
     c.button:SetScript("OnHide", function(self) self:SetScript("OnUpdate", nil) end)
     c.button:SetScript("OnShow", function() WorldMapDungeonSearch.positionButton(c) end)
-    container:HookScript("OnSizeChanged", function() WorldMapDungeonSearch.positionButton(c) end)
-    c.button:SetFrameStrata(strata); c.button:SetFrameLevel(level + 500)
+    if container and container.HookScript then
+        container:HookScript("OnSizeChanged", function() WorldMapDungeonSearch.positionButton(c) end)
+    end
+    if not inCombat() then
+        c.button:SetFrameStrata(strata); c.button:SetFrameLevel(level + 500)
+    end
 
     if _G.BayzUIWorldMapDock then
         _G.BayzUIWorldMapDock:Register("BayzUI_DungeonGuide", {
@@ -328,6 +512,9 @@ function ns.CreateWorldMapControls()
             onDockedLayout = function(btn, canvas, idx, total, x, y)
                 c.buttonX = x + 14
                 c.buttonY = y + 14
+                if c.panel and c.panel:IsShown() then
+                    WorldMapDungeonSearch.anchorPanel(c)
+                end
             end,
             onFreeLayout = function()
                 WorldMapDungeonSearch.positionButton(c)
@@ -338,10 +525,12 @@ function ns.CreateWorldMapControls()
     end
 
     c.panel = CreateFrame("Frame", "BayzUI_DungeonGuideMapPanel", WorldMapFrame, "BackdropTemplate")
-    c.panel:SetFrameStrata(strata); c.panel:SetFrameLevel(level + 510)
+    if not inCombat() then
+        c.panel:SetFrameStrata(strata); c.panel:SetFrameLevel(level + 510)
+    end
     c.panel:SetClampedToScreen(true); c.panel:EnableMouse(true)
-    c.panel:SetPoint("BOTTOMLEFT", c.button, "BOTTOMRIGHT", 6, 0)
-    c.panel:SetSize(272, 190)
+    c.panel:SetSize(PANEL_WIDTH, 190)
+    WorldMapDungeonSearch.anchorPanel(c)
     c.panel:SetBackdrop({bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1})
     c.panel:SetBackdropColor(0.071, 0.094, 0.122, 0.96)
     c.panel:SetBackdropBorderColor(0.204, 0.298, 0.357, 1.00)
@@ -383,7 +572,9 @@ function ns.CreateWorldMapControls()
     c.title:SetTextColor(0.918, 0.514, 0.494)
 
     c.search = CreateFrame("EditBox", nil, c.panel, BackdropTemplateMixin and "BackdropTemplate" or nil)
-    c.search:SetSize(256, 20); c.search:SetPoint("TOPLEFT", 8, -36)
+    c.search:SetSize(PANEL_WIDTH - 16, 20)
+    c.search:SetPoint("TOPLEFT", 8, -36)
+    c.search:SetPoint("TOPRIGHT", -8, -36)
     c.search:SetFontObject(ChatFontNormal)
     c.search:SetTextInsets(6, 22, 0, 0)
     c.search:SetAutoFocus(false); c.search:SetMaxLetters(64)
@@ -462,40 +653,14 @@ function ns.CreateWorldMapControls()
         if rowEntry.name.SetWordWrap then rowEntry.name:SetWordWrap(false) end
         rowEntry.name:SetTextColor(0.929, 0.957, 0.969)
 
-        rowEntry:SetScript("OnEnter", function(self)
-            if not self.dungeon then return end
-            local d = self.dungeon
-            local recordEntry = self.entrance
-            GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-            GameTooltip:SetText(translationHelper(ns.EntranceName(d, recordEntry)), 0.918, 0.514, 0.494)
-            if d.levels then
-                GameTooltip:AddLine("Lv " .. d.levels, 0.929, 0.957, 0.969)
-            end
-            if recordEntry and recordEntry.zone then
-                GameTooltip:AddLine(translationHelper(recordEntry.zone) .. (" (%.1f, %.1f)"):format(recordEntry.x or 0, recordEntry.y or 0), 0.655, 0.725, 0.773)
-                if recordEntry.note then GameTooltip:AddLine(translationHelper(recordEntry.note), 0.8, 0.8, 0.8, true) end
-            end
-            local qTotal, qActive, qDone = 0, 0, 0
-            for _, priorityQueue in ipairs(d.quests or {}) do
-                if not ns.IsRouteStepVisibleOnFloor or ns.IsRouteStepVisibleOnFloor(priorityQueue) then
-                    qTotal = qTotal + 1
-                    local stateEntry = ns.QuestStatus and ns.QuestStatus(priorityQueue.id)
-                    if stateEntry == "done" then qDone = qDone + 1
-                    elseif stateEntry == "active" then qActive = qActive + 1 end
-                end
-            end
-            if qTotal > 0 and L.WORLD_ROW_QUESTS then
-                GameTooltip:AddLine(L.WORLD_ROW_QUESTS:format(qTotal, qActive, qDone), 0.95, 0.78, 0.35)
-            end
-            if L.WORLD_ROW_HINT then
-                GameTooltip:AddLine(" ")
-                GameTooltip:AddLine(L.WORLD_ROW_HINT, 0.5, 0.8, 1)
-            end
-            GameTooltip:Show()
+        rowEntry:SetScript("OnEnter", showRowTooltip)
+        rowEntry:SetScript("OnLeave", hideTooltip)
+        rowEntry:SetScript("OnHide", function(self)
+            if isTooltipOwnedBy(self) then hideTooltip() end
         end)
-        rowEntry:SetScript("OnLeave", GameTooltip_Hide)
         rowEntry:SetScript("OnClick", function(self, btn)
             if not self.dungeon then return end
+            if inCombat() or (ns.InCombat and ns.InCombat()) then return end
             if btn == "RightButton" then
                 if ns.ShowMap then ns.ShowMap(self.dungeon) end
             else
@@ -525,9 +690,11 @@ function ns.CreateWorldMapControls()
         self:ClearFocus()
     end)
     c.panel:SetScript("OnShow", function()
+        WorldMapDungeonSearch.anchorPanel(c)
         ns.RefreshWorldMapControls()
     end)
     c.panel:SetScript("OnHide", function()
+        hideTooltip()
         c.suppress = true; c.search:SetText(""); c.search:ClearFocus(); c.suppress = false
         ns.worldMapQuery = ""; ns.RefreshWorldMap()
     end)

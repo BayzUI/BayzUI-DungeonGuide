@@ -13,8 +13,8 @@ UIKit.Theme = {
     border      = { 0.204, 0.298, 0.357, 1.00 },
     textBody    = { 0.929, 0.957, 0.969, 1.00 },
     textMuted   = { 0.655, 0.725, 0.773, 1.00 },
-    accent      = { 0.902, 0.541, 0.361, 1.00 },
-    accentHex   = "E68A5C",
+    accent      = { 0.918, 0.514, 0.494, 1.00 },
+    accentHex   = "EA837E",
     warning     = { 0.906, 0.486, 0.439, 1.00 },
     disabled    = { 0.388, 0.447, 0.482, 1.00 },
 }
@@ -85,10 +85,58 @@ function UIKit:BindEvents(frame, handlerMap)
     return frame
 end
 
+local function getRawField(obj, key)
+    if type(obj) == "table" then
+        return rawget(obj, key)
+    elseif type(obj) == "userdata" then
+        local ok, val = pcall(function() return obj[key] end)
+        return ok and val or nil
+    end
+    return nil
+end
+
+local function applyTextureColor(tex, r, g, b, a)
+    if (type(tex) == "table" or type(tex) == "userdata") and type(tex.SetColorTexture) == "function" then
+        pcall(tex.SetColorTexture, tex, r, g, b, a)
+        return true
+    end
+    return false
+end
+
+function UIKit:SetButtonStateColors(btn, bgR, bgG, bgB, bgA, bdR, bdG, bdB, bdA)
+    if not btn then return end
+    local face = getRawField(btn, "__bzSkinFace")
+    local rim = getRawField(btn, "__bzSkinRim")
+    if bgR and bgG and bgB then
+        local a = bgA or 1
+        applyTextureColor(face, bgR, bgG, bgB, a)
+        if type(btn.SetBackdropColor) == "function" then
+            pcall(btn.SetBackdropColor, btn, bgR, bgG, bgB, a)
+        end
+    end
+    if bdR and bdG and bdB then
+        local a = bdA or 1
+        if type(rim) == "table" and #rim > 0 then
+            for _, edge in ipairs(rim) do
+                applyTextureColor(edge, bdR, bdG, bdB, a)
+            end
+        elseif rim and applyTextureColor(rim, bdR, bdG, bdB, a) then
+            -- single rim texture updated
+        elseif type(rim) == "table" then
+            for _, edge in pairs(rim) do
+                applyTextureColor(edge, bdR, bdG, bdB, a)
+            end
+        end
+        if type(btn.SetBackdropBorderColor) == "function" then
+            pcall(btn.SetBackdropBorderColor, btn, bdR, bdG, bdB, a)
+        end
+    end
+end
+
 function UIKit:ElevateModal(frame, baseLevel)
     if not frame then return end
-    local lvl = tonumber(baseLevel) or 260
-    if frame.SetFrameStrata then frame:SetFrameStrata("TOOLTIP") end
+    local lvl = math.max(120, math.min(160, tonumber(baseLevel) or 140))
+    if frame.SetFrameStrata then frame:SetFrameStrata("FULLSCREEN_DIALOG") end
     if frame.SetToplevel then frame:SetToplevel(true) end
     if frame.SetClampedToScreen then frame:SetClampedToScreen(true) end
     if frame.SetFrameLevel then frame:SetFrameLevel(lvl) end

@@ -28,6 +28,68 @@ local WorldMapDataProvider
 local PinMixin, MapDataProvider = {}, {}
 BayzUIRouteGuideWorldPinMixin = PinMixin
 
+local mapPinFront
+local combatPinResumeFrame
+local pendingCombatRefresh = false
+local pendingCombatProvider
+local pendingCombatRestore = {}
+
+local function inCombat()
+    if type(InCombatLockdown) ~= "function" then return false end
+    local ok, locked = pcall(InCombatLockdown)
+    return ok and locked and true or false
+end
+
+local function hideTooltip()
+    if type(GameTooltip_Hide) == "function" then
+        GameTooltip_Hide()
+    elseif GameTooltip and GameTooltip.Hide then
+        GameTooltip:Hide()
+    end
+end
+
+local function ensureCombatPinResume()
+    if combatPinResumeFrame or type(CreateFrame) ~= "function" then return end
+    combatPinResumeFrame = CreateFrame("Frame")
+    pcall(combatPinResumeFrame.RegisterEvent, combatPinResumeFrame, "PLAYER_REGEN_ENABLED")
+    combatPinResumeFrame:SetScript("OnEvent", function()
+        if inCombat() then return end
+        for pin in pairs(pendingCombatRestore) do
+            pendingCombatRestore[pin] = nil
+            local hovered = pin.IsMouseOver and ns.IsTruthySafeValue(ns.UnwrapSafeValue(pin.IsMouseOver, pin))
+            if not hovered then
+                mapPinFront().Restore(pin)
+            end
+        end
+        if pendingCombatRefresh then
+            local provider = pendingCombatProvider or WorldMapDataProvider
+            pendingCombatRefresh = false
+            pendingCombatProvider = nil
+            if provider then
+                local map = (provider.GetMap and provider:GetMap()) or WorldMapFrame
+                if not map or ns.IsTruthySafeValue(ns.UnwrapSafeValue(map.IsShown, map)) then
+                    provider:RefreshAllData(true)
+                end
+            end
+        end
+    end)
+end
+
+local function deferCombatRefresh(provider)
+    pendingCombatRefresh = true
+    if provider then pendingCombatProvider = provider end
+    ensureCombatPinResume()
+end
+
+local function restorePinFront(pin)
+    if not pin then return end
+    mapPinFront().Restore(pin)
+    if inCombat() and pin.bzBaseLevel ~= nil then
+        pendingCombatRestore[pin] = true
+        ensureCombatPinResume()
+    end
+end
+
 function WorldMapPinProvider.resolveDungeonEntrancePoint(d)
     return ns.GetDungeonEntrances(d)
 end
@@ -120,6 +182,15 @@ function PinMixin:OnLoad()
     self.level:SetFont(font, 10, "")
     self.level:SetShadowColor(0, 0, 0, 1); self.level:SetShadowOffset(1, -1)
     self.level:SetPoint("LEFT", self.label, "RIGHT", 4, 0)
+    if self.HookScript then
+        self:HookScript("OnHide", function(f)
+            if f.OnHide then f:OnHide() end
+        end)
+    elseif self.SetScript then
+        self:SetScript("OnHide", function(f)
+            if f.OnHide then f:OnHide() end
+        end)
+    end
 end
 
 WorldMapPinProvider.TAG_H = 17
@@ -169,28 +240,28 @@ end
 function PinMixin:ShouldMouseButtonBePassthrough(button) return button ~= "LeftButton" end
 
 function PinMixin:SetPassThroughButtons(...)
-    if InCombatLockdown() then return end
+    if inCombat() then return end
     getmetatable(self).__index.SetPassThroughButtons(self, ...)
 end
 
 function PinMixin:SetPropagateMouseClicks(...)
-    if InCombatLockdown() then return end
+    if inCombat() then return end
     getmetatable(self).__index.SetPropagateMouseClicks(self, ...)
 end
 
 function PinMixin:SetPropagateMouseMotion(...)
-    if InCombatLockdown() then return end
+    if inCombat() then return end
     getmetatable(self).__index.SetPropagateMouseMotion(self, ...)
 end
 
-local function mapPinFront()
+mapPinFront = function()
     local f = _G.BayzUIMapPinFront
     if type(f) == "table" and (tonumber(f.v) or 0) >= 2 then return f end
     f = { v = 2 }
     local STRATA = { BACKGROUND = 1, LOW = 2, MEDIUM = 3, HIGH = 4, DIALOG = 5, FULLSCREEN = 6,
         FULLSCREEN_DIALOG = 7, TOOLTIP = 8 }
     function f.Restore(pin)
-        if not pin then return end
+        if not pin or (type(InCombatLockdown) == "function" and InCombatLockdown()) then return end
         if pin.bzBaseLevel ~= nil then
             if pin.bzBaseStrata then pcall(pin.SetFrameStrata, pin, pin.bzBaseStrata) end
 
@@ -200,7 +271,7 @@ local function mapPinFront()
         if f.pin == pin then f.pin = nil end
     end
     function f.Raise(pin)
-        if not pin then return end
+        if not pin or (type(InCombatLockdown) == "function" and InCombatLockdown()) then return end
         if f.pin == pin then
             if pin:GetFrameLevel() == pin.bzFrontLevel then return end
 
@@ -248,7 +319,15 @@ function PinMixin:OnMouseEnter()
 end
 
 function PinMixin:OnMouseLeave()
-    GameTooltip_Hide()
+    restorePinFront(self)
+    hideTooltip()
+end
+
+function PinMixin:OnHide()
+    restorePinFront(self)
+    if GameTooltip and ns.IsTruthySafeValue(ns.UnwrapSafeValue(GameTooltip.IsOwned, GameTooltip, self)) then
+        hideTooltip()
+    end
 end
 
 function WorldMapPinProvider.setEntranceWaypoint(d, entrance)
@@ -270,6 +349,7 @@ end
 
 function WorldMapPinProvider.activateDungeon(d, guide, entrance)
     if not d then return end
+    if type(InCombatLockdown) == "function" and InCombatLockdown() then return end
     if guide then
         if ns.StartEntrance then ns.StartEntrance(d, entrance) end
         WorldMapPinProvider.setEntranceWaypoint(d, entrance)
@@ -285,6 +365,7 @@ end
 
 function PinMixin:OnMouseClickAction(button)
     if button and button ~= "LeftButton" then return end
+    if type(InCombatLockdown) == "function" and InCombatLockdown() then return end
     local entries = self.entries
     if not entries or #entries == 0 then return end
     local guide = IsShiftKeyDown and IsShiftKeyDown()
@@ -310,9 +391,11 @@ end
 
 function PinMixin:OnReleased()
     self.entries, self.entrances = nil, nil
-    mapPinFront().Restore(self)
-    if ns.IsTruthySafeValue(ns.UnwrapSafeValue(GameTooltip.IsOwned, GameTooltip, self)) then GameTooltip_Hide() end
-    MapCanvasPinMixin.OnReleased(self)
+    restorePinFront(self)
+    if GameTooltip and ns.IsTruthySafeValue(ns.UnwrapSafeValue(GameTooltip.IsOwned, GameTooltip, self)) then hideTooltip() end
+    if MapCanvasPinMixin and MapCanvasPinMixin.OnReleased then
+        MapCanvasPinMixin.OnReleased(self)
+    end
 end
 
 function WorldMapPinProvider.canvasSize(map)
@@ -324,11 +407,24 @@ function WorldMapPinProvider.canvasSize(map)
 end
 
 function MapDataProvider:RemoveAllData()
-    removePins(self:GetMap(), TEMPLATE)
+    if inCombat() then
+        deferCombatRefresh(self)
+        return
+    end
+    local map = self:GetMap()
+    if not map then return end
+    for _, pin in ipairs(self.pins or {}) do
+        restorePinFront(pin)
+    end
+    removePins(map, TEMPLATE)
     self.pins = {}
 end
 
 function MapDataProvider:RefreshAllData()
+    if inCombat() then
+        deferCombatRefresh(self)
+        return
+    end
     self:RemoveAllData()
     do
         local w, h = WorldMapPinProvider.canvasSize(self:GetMap())
@@ -368,6 +464,10 @@ function MapDataProvider:RefreshAllData()
 end
 
 function MapDataProvider:PlaceLabels()
+    if inCombat() then
+        deferCombatRefresh(self)
+        return
+    end
     local boxWidth, headerBar = WorldMapPinProvider.canvasSize(self:GetMap())
     if not boxWidth then return end
     local used = {}
@@ -431,6 +531,10 @@ function MapDataProvider:PlaceLabels()
 end
 
 function MapDataProvider:RefreshIfCanvasChanged()
+    if inCombat() then
+        deferCombatRefresh(self)
+        return
+    end
     local w, h = WorldMapPinProvider.canvasSize(self:GetMap())
     local key = w and h and string.format("%.1f:%.1f", w, h) or nil
     if key and key == self.canvasKey then return end
@@ -439,13 +543,24 @@ end
 function MapDataProvider:OnCanvasScaleChanged() self:RefreshIfCanvasChanged() end
 function MapDataProvider:OnCanvasSizeChanged() self:RefreshIfCanvasChanged() end
 function MapDataProvider:OnHide()
-    if ns.WorldMapControls then ns.WorldMapControls.panel:Hide() end
+    if ns.WorldMapControls and ns.WorldMapControls.panel then
+        pcall(ns.WorldMapControls.panel.Hide, ns.WorldMapControls.panel)
+    end
+    for _, pin in ipairs(self.pins or {}) do
+        restorePinFront(pin)
+    end
 end
 
 local function attachMapLayer(map, layer)
     layer.owningMap = map
     layer.GetMap = function() return map end
     local function run(method, ...)
+        if (method == "RefreshAllData" or method == "RemoveAllData" or method == "OnMapChanged"
+            or method == "OnCanvasScaleChanged" or method == "OnCanvasSizeChanged" or method == "OnGlobalAlphaChanged")
+            and inCombat() then
+            deferCombatRefresh(layer)
+            return
+        end
         local fn = layer[method]
         if type(fn) == "function" then fn(layer, ...) end
     end
@@ -462,6 +577,7 @@ end
 
 function ns.InitWorldMap()
     if WorldMapDataProvider or not ns.db or not WorldMapFrame or not MapCanvasDataProviderMixin or not MapCanvasPinMixin then return end
+    ensureCombatPinResume()
     for lookupKey, value in pairs(MapCanvasPinMixin) do if PinMixin[lookupKey] == nil then PinMixin[lookupKey] = value end end
     WorldMapDataProvider = CreateFromMixins(MapCanvasDataProviderMixin, MapDataProvider)
     attachMapLayer(WorldMapFrame, WorldMapDataProvider)
@@ -472,7 +588,7 @@ end
 function ns.RefreshWorldMap()
     ns.InitWorldMap()
     if ns.RefreshWorldMapControls then ns.RefreshWorldMapControls() end
-    if WorldMapDataProvider and ns.IsTruthySafeValue(ns.UnwrapSafeValue(WorldMapFrame.IsShown, WorldMapFrame)) then WorldMapDataProvider:RefreshAllData() end
+    if WorldMapDataProvider and WorldMapFrame and ns.IsTruthySafeValue(ns.UnwrapSafeValue(WorldMapFrame.IsShown, WorldMapFrame)) then WorldMapDataProvider:RefreshAllData() end
 end
 
 _G.BayzUIRouteGuideWorldPinMixin = BayzUIRouteGuideWorldPinMixin
