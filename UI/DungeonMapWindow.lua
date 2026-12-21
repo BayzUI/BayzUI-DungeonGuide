@@ -2963,13 +2963,6 @@ function ns.ResolveFloorEncounterWidgets() return floorBtn, floorNext, floorList
 
 function DungeonRouteWindow.createPrimaryWidget()
     containerFrame = CreateFrame("Frame", "BayzUI_DungeonGuideFrame", UIParent, "BackdropTemplate")
-    if type(UISpecialFrames) == "table" then
-        local hasSpecial = false
-        for _, fn in ipairs(UISpecialFrames) do
-            if fn == "BayzUI_DungeonGuideFrame" then hasSpecial = true; break end
-        end
-        if not hasSpecial then UISpecialFrames[#UISpecialFrames + 1] = "BayzUI_DungeonGuideFrame" end
-    end
 
     DungeonRouteWindow.applyPanelBackdrop(containerFrame)
     containerFrame:SetFrameStrata("MEDIUM")

@@ -29,7 +29,7 @@ local DEFAULTS = {
     worldMapLabels = false, worldMapLevels = true, worldMapAutoAlign = true, mapKeyInDungeon = true,
     mapStyle = "blizzard",
     viewOfficial = false,
-    dungeonSettlement = true, settlementAuction = false,
+    dungeonSettlement = true, settlementAuction = false, settlementDuration = 10,
     showPlayerLoc = true, indoorGps = true, sharePlayerLoc = true, playerArrowStyle = "cyan",
     fieldMap = false, fieldSize = 240, fieldOpacity = 0.65, fieldZoom = 1, fieldStyle = "default", fieldMapKey = "",
     rpgMode = false, rpgUnlocked = {}, lootWishlist = {}, smDoorHints = {}, floorPrefs = {}, npcDisplayCache = {},
@@ -42,6 +42,7 @@ ns.MAP_SIZE_MIN, ns.MAP_SIZE_MAX = 260, 620
 ns.FIELD_SIZE_MIN, ns.FIELD_SIZE_MAX = 140, 460
 ns.FIELD_OPACITY_MIN, ns.FIELD_OPACITY_MAX = 0.2, 1.0
 ns.FIELD_ZOOM_MIN, ns.FIELD_ZOOM_MAX = 1.0, 4.0
+ns.SETTLEMENT_DURATION_MIN, ns.SETTLEMENT_DURATION_MAX = 0, 60
 
 function ns.ClampAlpha(v)
     v = tonumber(v)
@@ -129,6 +130,13 @@ function ns.ClampFieldZoom(v)
     v = tonumber(v)
     if not v or v ~= v then v = DEFAULTS.fieldZoom end
     return math.max(ns.FIELD_ZOOM_MIN, math.min(ns.FIELD_ZOOM_MAX, v))
+end
+
+function ns.ClampSettlementDuration(v)
+    v = tonumber(v)
+    if not v or v ~= v then v = DEFAULTS.settlementDuration end
+    v = math.floor(v + 0.5)
+    return math.max(ns.SETTLEMENT_DURATION_MIN, math.min(ns.SETTLEMENT_DURATION_MAX, v))
 end
 
 local VALID_FIELD_STYLES = { default = true, outline = true, dark = true, blueprint = true }
@@ -308,6 +316,7 @@ function ns.InitDB()
     BayzUI_DungeonGuideDB.fieldStyle = ns.NormalizeFieldStyle(BayzUI_DungeonGuideDB.fieldStyle)
     BayzUI_DungeonGuideDB.fieldMapKey = ns.NormalizeFieldMapKey(BayzUI_DungeonGuideDB.fieldMapKey)
     BayzUI_DungeonGuideDB.playerArrowStyle = ns.NormalizePlayerArrowStyle(BayzUI_DungeonGuideDB.playerArrowStyle)
+    BayzUI_DungeonGuideDB.settlementDuration = ns.ClampSettlementDuration(BayzUI_DungeonGuideDB.settlementDuration)
     if type(BayzUI_DungeonGuideDB.floorPrefs) ~= "table" then BayzUI_DungeonGuideDB.floorPrefs = {} end
     if type(BayzUI_DungeonGuideDB.npcDisplayCache) ~= "table" then BayzUI_DungeonGuideDB.npcDisplayCache = {} end
 
@@ -396,10 +405,56 @@ function ns.ResolveRouteStepFloorSegment(dataEntry, i)
     return pts
 end
 
+local RUN_STALE_SEC = 30 * 60
+
+function DungeonProgressTracker.stashWingProgress(anchorTarget)
+    if type(anchorTarget) ~= "table" or not anchorTarget.key then return end
+    local lastSeen = tonumber(anchorTarget.lastSeen) or 0
+    if lastSeen <= 0 or (time() - lastSeen) > RUN_STALE_SEC then return end
+    local hasAny = false
+    if type(anchorTarget.done) == "table" then
+        for _ in pairs(anchorTarget.done) do hasAny = true; break end
+    end
+    if not hasAny and not anchorTarget.zone then return end
+    ns.char.wingProgress = type(ns.char.wingProgress) == "table" and ns.char.wingProgress or {}
+    ns.char.wingProgress[anchorTarget.key] = {
+        members = anchorTarget.members,
+        done = anchorTarget.done or {},
+        history = anchorTarget.history or {},
+        zone = anchorTarget.zone,
+        lastLoc = anchorTarget.lastLoc,
+        lastSeen = lastSeen,
+    }
+end
+
+function DungeonProgressTracker.restoreWingProgress(anchorTarget, dataEntry)
+    local cache = type(ns.char.wingProgress) == "table" and ns.char.wingProgress[dataEntry.key] or nil
+    if type(cache) ~= "table" then return false end
+    local lastSeen = tonumber(cache.lastSeen) or 0
+    if (time() - lastSeen) > RUN_STALE_SEC then
+        ns.char.wingProgress[dataEntry.key] = nil
+        return false
+    end
+    anchorTarget.key = dataEntry.key
+    anchorTarget.members = cache.members
+    anchorTarget.done = type(cache.done) == "table" and cache.done or {}
+    anchorTarget.history = type(cache.history) == "table" and cache.history or {}
+    anchorTarget.zone = cache.zone
+    anchorTarget.lastLoc = cache.lastLoc
+    anchorTarget.lastSeen = lastSeen
+    ns.char.wingProgress[dataEntry.key] = nil
+    local done, grandTotal = ns.ComputeDungeonProgressCounts(dataEntry)
+    if grandTotal > 0 and done >= grandTotal then return false end
+    return true
+end
+
 function DungeonProgressTracker.resolveProgress(dataEntry)
     local anchorTarget = ns.char.progress
     if anchorTarget.key ~= dataEntry.key then
-        anchorTarget.key = dataEntry.key; anchorTarget.members = nil; anchorTarget.done = {}; anchorTarget.history = {}; anchorTarget.lastSeen = time()
+        DungeonProgressTracker.stashWingProgress(anchorTarget)
+        if not DungeonProgressTracker.restoreWingProgress(anchorTarget, dataEntry) then
+            anchorTarget.key = dataEntry.key; anchorTarget.members = nil; anchorTarget.done = {}; anchorTarget.history = {}; anchorTarget.lastSeen = time()
+        end
     end
     return anchorTarget
 end
@@ -818,6 +873,9 @@ function ns.ResetProgress(dataEntry)
     dataEntry = dataEntry or unitState.current or unitState.viewed
     if not dataEntry then return end
     local anchorTarget = ns.char.progress
+    if type(ns.char.wingProgress) == "table" then
+        ns.char.wingProgress[dataEntry.key] = nil
+    end
 
     if anchorTarget.key == dataEntry.key then
         anchorTarget.members = nil; anchorTarget.done = {}; anchorTarget.history = {}; anchorTarget.zone = nil; anchorTarget.lastLoc = nil; anchorTarget.lastSeen = time()
@@ -890,14 +948,27 @@ end
 function DungeonProgressTracker.resolveWingFromZone(list, zone)
     zone = ns.Normalize(zone)
     if not zone or zone == "" then return end
+    local floorAreas = ns.FloorAreas
     local match
     for _, dataEntry in ipairs(list) do
         local found = false
         for _, text in ipairs(ns.AllLocalizedTexts(dataEntry.name)) do
             if ns.Normalize(text) == zone then found = true; break end
         end
-        for _, alias in ipairs(dataEntry.subzones or {}) do
-            if ns.Normalize(alias) == zone then found = true; break end
+        if not found then
+            for _, alias in ipairs(dataEntry.subzones or {}) do
+                if ns.Normalize(alias) == zone then found = true; break end
+            end
+        end
+        if not found and type(floorAreas) == "table" and type(floorAreas[dataEntry.key]) == "table" then
+            for _, aliases in pairs(floorAreas[dataEntry.key]) do
+                if type(aliases) == "table" then
+                    for _, alias in ipairs(aliases) do
+                        if ns.Normalize(alias) == zone then found = true; break end
+                    end
+                end
+                if found then break end
+            end
         end
         if found then
             if match then return end
@@ -931,6 +1002,15 @@ function ns.DetectDungeon()
     if named then unitState.detectedWing = named; return named end
 
     if unitState.detectedWing and DungeonProgressTracker.listHas(list, unitState.detectedWing) then return unitState.detectedWing end
+    if ns.char and type(ns.char.progress) == "table" and ns.char.progress.key
+        and (time() - (tonumber(ns.char.progress.lastSeen) or 0)) <= RUN_STALE_SEC then
+        for _, dataEntry in ipairs(list) do
+            if dataEntry.key == ns.char.progress.key then
+                unitState.detectedWing = dataEntry
+                return dataEntry
+            end
+        end
+    end
     if ns.ForeverCompanion and ns.ForeverCompanion.DetectScarletWing then
         local smWing = ns.ForeverCompanion.DetectScarletWing(list)
         if smWing then unitState.detectedWing = smWing; return smWing end
@@ -988,13 +1068,18 @@ end
 
 function DungeonProgressTracker.enterDungeon(dataEntry)
     local anchorTarget = ns.char.progress
-    local stale = (time() - (anchorTarget.lastSeen or 0)) > 30 * 60
+    local restored = false
+    if anchorTarget.key ~= dataEntry.key then
+        DungeonProgressTracker.stashWingProgress(anchorTarget)
+        restored = DungeonProgressTracker.restoreWingProgress(anchorTarget, dataEntry)
+    end
+    local stale = (time() - (anchorTarget.lastSeen or 0)) > RUN_STALE_SEC
     local finished = false
     if anchorTarget.key == dataEntry.key then
         local done, grandTotal = ns.ComputeDungeonProgressCounts(dataEntry)
         finished = grandTotal > 0 and done >= grandTotal
     end
-    if anchorTarget.key ~= dataEntry.key or stale or finished then
+    if not restored and (anchorTarget.key ~= dataEntry.key or stale or finished) then
         anchorTarget.key = dataEntry.key; anchorTarget.members = nil; anchorTarget.done = {}; anchorTarget.history = {}; anchorTarget.zone = nil; anchorTarget.lastLoc = nil
         unitState.rareSeen = {}
         ns.Print(L.NEW_RUN:format(translationHelper(dataEntry.name)))
@@ -1172,6 +1257,9 @@ function DungeonProgressTracker.onSystemMessage(msg)
     if not list or #list == 0 then return end
     local anchorTarget = ns.char.progress
     for _, dataEntry in ipairs(list) do
+        if type(ns.char.wingProgress) == "table" then
+            ns.char.wingProgress[dataEntry.key] = nil
+        end
         if anchorTarget.key == dataEntry.key then
             anchorTarget.members = nil
             anchorTarget.done = {}

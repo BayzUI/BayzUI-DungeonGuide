@@ -514,7 +514,8 @@ end
 if ns.Share and ns.Share.RegisterKind then
     ns.Share.RegisterKind("B", {
         localized = true,
-        own = function()
+        budgetOwn = true,
+        own = function(pause)
             local out = {}
             for npc, row in pairs(BossAreas.store() or {}) do
                 if type(row) == "table" and type(row.own) == "table" and tonumber(npc) and tonumber(row.i) then
@@ -525,6 +526,7 @@ if ns.Share and ns.Share.RegisterKind then
                         end
                     end
                 end
+                if pause then pause() end
             end
             return out
         end,

@@ -604,7 +604,17 @@ function ns.ShowEarningsHistory(focus)
 end
 
 local toast, queue = nil, {}
-local lifetime, width = 3, 436
+local DEFAULT_LIFETIME, width = 10, 436
+
+local function settlementDuration()
+    local raw = ns.db and ns.db.settlementDuration
+    if ns.ClampSettlementDuration then
+        return ns.ClampSettlementDuration(raw == nil and DEFAULT_LIFETIME or raw)
+    end
+    raw = tonumber(raw)
+    if not raw or raw ~= raw then return DEFAULT_LIFETIME end
+    return math.max(0, math.min(60, math.floor(raw + 0.5)))
+end
 local bars = { "MainMenuBar", "MainActionBar", "ActionButton1", "MultiBarBottomLeft", "MultiBarBottomRight" }
 local function toastOffset()
     local scale, limit = UIParent:GetEffectiveScale(), UIParent:GetHeight() / 3
@@ -624,12 +634,23 @@ local function toastOffset()
 end
 
 local function showCountdown(f)
-    local seconds = math.ceil(f.left)
+    local dur = f.totalDuration
+    if dur == nil then dur = DEFAULT_LIFETIME end
+    if dur <= 0 then
+        if f.seconds ~= 0 or f.held ~= false then
+            f.seconds, f.held = 0, false
+            f.clock:SetText(locText("EARN_MANUAL", "Manual"))
+        end
+        f.bar:SetWidth(width - 28)
+        return
+    end
+    local left = math.max(0, f.left or 0)
+    local seconds = math.ceil(left)
     if f.seconds ~= seconds or f.held ~= f.hover then
         f.seconds, f.held = seconds, f.hover
         f.clock:SetText((f.hover and "Ⅱ  " or "") .. L.EARN_SECONDS:format(seconds))
     end
-    f.bar:SetWidth(math.max(1, (width - 28) * f.left / lifetime))
+    f.bar:SetWidth(math.max(1, (width - 28) * math.min(1, left / dur)))
 end
 
 function ns.RefreshEarningsToast()
@@ -714,7 +735,9 @@ local function makeToast()
     end)
     f:SetScript("OnHide", function(self) self.entry = nil end)
     f:SetScript("OnUpdate", function(self, dt)
-        if self.hover then return end
+        local dur = self.totalDuration
+        if dur == nil then dur = DEFAULT_LIFETIME end
+        if dur <= 0 or self.hover then return end
 
         if self.since then
             dt = math.min(dt, math.max(0, GetTime() - self.since))
@@ -726,6 +749,17 @@ local function makeToast()
     return f
 end
 
+function ns.ApplySettlementDuration()
+    local f = toast
+    if not (f and f:IsShown()) then return end
+    local dur = settlementDuration()
+    f.totalDuration = dur
+    f.left = dur
+    f.seconds = nil
+    f.since = GetTime()
+    showCountdown(f)
+end
+
 function ns.ShowEarningsToast(entry)
     if not toast then toast = makeToast() end
     local f = toast
@@ -734,7 +768,8 @@ function ns.ShowEarningsToast(entry)
         queue[#queue + 1] = entry
         return
     end
-    f.entry, f.left, f.seconds, f.hover = entry, lifetime, nil, false
+    local dur = settlementDuration()
+    f.entry, f.totalDuration, f.left, f.seconds, f.hover = entry, dur, dur, nil, false
     f.since = GetTime()
     f.profitTitle:SetText(entry.net and L.EARN_NET or L.EARN_GROSS)
     f.rateTitle:SetText(L.EARN_RATE)

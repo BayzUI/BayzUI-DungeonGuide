@@ -1231,7 +1231,7 @@ ns.Dungeons = {
     key = "ubrs", slug = "upper-blackrock-spire", levels = "59-60",
     name = { ko = "검은바위 첨탑 상층", en = "Upper Blackrock Spire", de = "Obere Schwarzfelsspitze", fr = "Sommet du pic Rochenoire", es = "Cumbre de Roca Negra Superior", ru = "Верхняя часть пика Черной горы", zhCN = "黑石塔上层", zhTW = "黑石塔上層" },
     instanceIDs = { 229 }, nameMatch = { "검은바위 첨탑 상층", "Upper Blackrock Spire", "Верхняя часть пика Черной горы", "黑石塔上层", "黑石塔上層" },
-    subzones = { "속박의 전당", "부화장", "검은바위 투기장", "용광로", "Hall of Binding", "The Rookery", "Blackrock Stadium", "The Furnace" },
+    subzones = { "속박의 전당", "부화장", "검은바위 투기장", "용광로", "블랙핸드의 전당", "블랙핸드의전당", "첨탑 사령실", "첨탑사령실", "용첨탑 전당", "무기고 전당", "Hall of Binding", "The Rookery", "Blackrock Stadium", "The Furnace", "Hall of Blackhand", "Spire Throne", "Dragonspire Hall", "Hall of Arms" },
     entrance = { map = 1428, x = 29.0, y = 38.0, zone = { ko = "검은바위 산 위쪽(불타는 평원 북서쪽에서 입장)", en = "Upper Blackrock Mountain (enter from northwest Burning Steppes)" } },
     steps = {
       { id = "s1", n = "1", kind = "boss", quest = true, npc = { 9816 }, model = 2172, name = { ko = "불의수호자 엠버시어", en = "Pyroguard Emberseer" }, loot = { 12905, 12926, 12927, 12929, 16672, 23320 }, quests = { 6821 }, tip = { ko = "가운데 제단을 누르면 집행자 일곱이 덤빕니다. 이들이 죽으면 풀려납니다. 원거리는 떨어져 서세요.", en = "Click the central altar; seven incarcerators attack, then he breaks free. Ranged keep their distance." } },

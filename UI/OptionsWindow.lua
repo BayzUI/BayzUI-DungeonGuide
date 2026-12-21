@@ -548,6 +548,24 @@ local function ensureWindow()
                             toggleRow("settlementAuction", function() return L.SETTLEMENT_USE_AH end,
                                 function() return ns.db.settlementAuction end, function(v) ns.db.settlementAuction = v end,
                                 function() return L.SETTLEMENT_AH_TIP end, settlementOn),
+                            { kind = "number", key = "settlementDuration",
+                                enabled = settlementOn,
+                                text = function() return L.SETTLEMENT_DURATION end,
+                                tip = function() return L.SETTLEMENT_DURATION_TIP end,
+                                min = ns.SETTLEMENT_DURATION_MIN or 0, max = ns.SETTLEMENT_DURATION_MAX or 60,
+                                step = 1, bigStep = 5,
+                                get = function()
+                                    local raw = ns.db and ns.db.settlementDuration
+                                    return ns.ClampSettlementDuration and ns.ClampSettlementDuration(raw) or (raw or 10)
+                                end,
+                                format = function(v)
+                                    if v == 0 then return L.EARN_MANUAL or "Manual" end
+                                    return L.EARN_SECONDS:format(v)
+                                end,
+                                set = function(v)
+                                    ns.db.settlementDuration = ns.ClampSettlementDuration and ns.ClampSettlementDuration(v) or v
+                                    if ns.ApplySettlementDuration then ns.ApplySettlementDuration() end
+                                end },
                             { kind = "action", key = "history", text = function() return L.EARNINGS_HISTORY end,
                                 run = function() if ns.ShowEarningsHistory then ns.ShowEarningsHistory() end end },
                             toggleRow("editMode", function() return SettingsDialog.cleanColonVal(L.OPT_EDIT) end,
