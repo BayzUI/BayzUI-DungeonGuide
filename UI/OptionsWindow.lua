@@ -568,6 +568,13 @@ local function ensureWindow()
                                 end },
                             { kind = "action", key = "history", text = function() return L.EARNINGS_HISTORY end,
                                 run = function() if ns.ShowEarningsHistory then ns.ShowEarningsHistory() end end },
+                            toggleRow("instanceCapBadge", function() return L.CAP_ENABLE end,
+                                function() return ns.db.instanceCapBadge ~= false end,
+                                function(v)
+                                    ns.db.instanceCapBadge = v
+                                    if ns.RefreshInstanceCap then ns.RefreshInstanceCap() end
+                                end,
+                                function() return L.CAP_ENABLE_TIP end),
                             toggleRow("editMode", function() return SettingsDialog.cleanColonVal(L.OPT_EDIT) end,
                                 function() return state.edit end, function(v) ns.SetEditMode(v) end,
                                 function() return L.TIP_OPT_EDIT end),
@@ -642,6 +649,7 @@ local function ensureWindow()
                                         _G.BayzUI_DungeonGuideFieldMap:SetPoint("RIGHT", UIParent, "RIGHT", -40, 65)
                                     end
                                     if ns.RefreshFieldMap then ns.RefreshFieldMap() end
+                                    if ns.InstanceCap and ns.InstanceCap.ResetPosition then ns.InstanceCap.ResetPosition() end
                                     if _G.BayzUIWorldMapDock then _G.BayzUIWorldMapDock:Layout() end
                                     if w then w:ResetPlace() end
                                     ns.Print(L.RESET_POS_DONE)

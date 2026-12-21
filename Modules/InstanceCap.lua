@@ -1,0 +1,404 @@
+local _, ns = ...
+
+local type, ipairs, tonumber, tostring, pcall, time = type, ipairs, tonumber, tostring, pcall, time
+local floor, max = math.floor, math.max
+local tremove, format = table.remove, string.format
+
+local InstanceCap = ns.InstanceCap or {}
+ns.InstanceCap = InstanceCap
+
+local WINDOW_SEC = 3600
+local MAX_PER_HOUR = 5
+local SAME_REENTRY_SEC = 1500
+local ACCENT = { 0.92, 0.51, 0.49 }
+
+local lastResetAt = 0
+local lastInsideKey = nil
+local lastInsideAt = 0
+local badgeFrame = nil
+local refreshTicker = nil
+local forceVisible = false
+
+local function L(key, fallback)
+    local tbl = ns.L
+    if type(tbl) == "table" and type(tbl[key]) == "string" and tbl[key] ~= "" then
+        return tbl[key]
+    end
+    return fallback or key
+end
+
+local function nowSec()
+    local fn = InstanceCap._nowFn
+    if type(fn) == "function" then return fn() end
+    return time()
+end
+
+local function entriesTable()
+    local db = ns.db
+    if type(db) ~= "table" then return nil end
+    if type(db.instanceEntries) ~= "table" then db.instanceEntries = {} end
+    return db.instanceEntries
+end
+
+function InstanceCap.Prune(now)
+    local list = entriesTable()
+    if not list then return {} end
+    now = tonumber(now) or nowSec()
+    local cutoff = now - WINDOW_SEC
+    for i = #list, 1, -1 do
+        local e = list[i]
+        local ts = type(e) == "table" and tonumber(e.ts) or nil
+        if not ts or ts <= cutoff or ts > now + 300 then
+            tremove(list, i)
+        end
+    end
+    return list
+end
+
+function InstanceCap.RecordEntry(instName, instID, uid, now)
+    local list = InstanceCap.Prune(now)
+    now = tonumber(now) or nowSec()
+    instName = ns.CoerceSafeString and ns.CoerceSafeString(instName) or (type(instName) == "string" and instName or "")
+    instID = ns.CoerceSafeNumber and ns.CoerceSafeNumber(instID) or tonumber(instID) or 0
+    uid = ns.CoerceSafeString and ns.CoerceSafeString(uid) or (type(uid) == "string" and uid or nil)
+    if instName == "" and instID == 0 then return false end
+
+    local key = (uid and uid ~= "") and (tostring(instID) .. ":" .. uid) or (tostring(instID) .. ":" .. instName)
+    if lastInsideKey == key and (now - lastInsideAt) < 15 then
+        lastInsideAt = now
+        return false
+    end
+
+    local latest = list[#list]
+    if latest and latest.ts and latest.ts >= lastResetAt then
+        if uid and uid ~= "" and latest.uid == uid and latest.instID == instID then
+            lastInsideKey, lastInsideAt = key, now
+            return false
+        end
+        if (not uid or uid == "") and latest.instID == instID and latest.name == instName
+            and (now - latest.ts) < SAME_REENTRY_SEC then
+            lastInsideKey, lastInsideAt = key, now
+            return false
+        end
+    end
+
+    list[#list + 1] = {
+        ts = now,
+        name = instName ~= "" and instName or ("#" .. tostring(instID)),
+        instID = instID,
+        uid = uid,
+    }
+    while #list > 20 do tremove(list, 1) end
+    lastInsideKey, lastInsideAt = key, now
+    InstanceCap.RefreshUI(now)
+    return true
+end
+
+function InstanceCap.MarkReset(now)
+    lastResetAt = tonumber(now) or nowSec()
+    lastInsideKey = nil
+    InstanceCap.RefreshUI(lastResetAt)
+end
+
+function InstanceCap.Summary(now)
+    now = tonumber(now) or nowSec()
+    local list = InstanceCap.Prune(now)
+    local used = #list
+    local nextFreeIn = 0
+    if used >= MAX_PER_HOUR then
+        local idx = used - MAX_PER_HOUR + 1
+        local blocking = list[idx]
+        if blocking and blocking.ts then
+            nextFreeIn = max(0, (blocking.ts + WINDOW_SEC) - now)
+        end
+    elseif used > 0 and list[1] and list[1].ts then
+        nextFreeIn = max(0, (list[1].ts + WINDOW_SEC) - now)
+    end
+    return {
+        used = used,
+        cap = MAX_PER_HOUR,
+        locked = used >= MAX_PER_HOUR,
+        nextFreeIn = nextFreeIn,
+        entries = list,
+    }
+end
+
+function InstanceCap.FormatDuration(sec)
+    sec = max(0, floor((tonumber(sec) or 0) + 0.5))
+    local mins = floor(sec / 60)
+    local rem = sec % 60
+    if mins >= 1 then
+        return format("%d:%02d", mins, rem)
+    end
+    return format("%ds", rem)
+end
+
+function InstanceCap.CanReset()
+    if ns.InCombat and ns.InCombat() then
+        return false, L("CAP_RESET_ERR_COMBAT", "Not available in combat.")
+    end
+    if type(InCombatLockdown) == "function" and InCombatLockdown() then
+        return false, L("CAP_RESET_ERR_COMBAT", "Not available in combat.")
+    end
+    if type(IsInInstance) == "function" then
+        local ok, inInst, instType = pcall(IsInInstance)
+        if ok and inInst and instType and instType ~= "none" then
+            return false, L("CAP_RESET_ERR_INST", "Leave the instance before resetting.")
+        end
+    end
+    local grouped = (type(IsInGroup) == "function" and IsInGroup()) or (type(IsInRaid) == "function" and IsInRaid())
+    if grouped then
+        local leader = (type(UnitIsGroupLeader) == "function" and UnitIsGroupLeader("player")) and true or false
+        if not leader then
+            return false, L("CAP_RESET_ERR_LEADER", "Only the party/raid leader can reset instances.")
+        end
+    end
+    return true, nil
+end
+
+function InstanceCap.TryReset()
+    local ok, reason = InstanceCap.CanReset()
+    if not ok then
+        if ns.Print and reason then ns.Print(reason) end
+        return false, reason
+    end
+    if type(ResetInstances) == "function" then
+        local ran = pcall(ResetInstances)
+        if ran then
+            InstanceCap.MarkReset()
+            return true
+        end
+    end
+    return false
+end
+
+local function isEnabled()
+    return not (ns.db and ns.db.instanceCapBadge == false)
+end
+
+local function showTooltip(owner)
+    if not GameTooltip or not owner then return end
+    local sum = InstanceCap.Summary()
+    GameTooltip:SetOwner(owner, "ANCHOR_TOP")
+    GameTooltip:SetText(L("CAP_TOOLTIP_TITLE", "Hourly Instance Lockout (5 / hr)"), 0.98, 0.85, 0.55, 1, true)
+    if sum.used == 0 then
+        GameTooltip:AddLine(L("CAP_EMPTY", "No 5-player dungeon entries in the last 60 minutes."), 0.72, 0.78, 0.84, true)
+    else
+        local now = nowSec()
+        for i = #sum.entries, 1, -1 do
+            local e = sum.entries[i]
+            local rem = max(0, (e.ts + WINDOW_SEC) - now)
+            GameTooltip:AddDoubleLine(
+                format("%d. %s", i, tostring(e.name or "?")),
+                InstanceCap.FormatDuration(rem),
+                0.92, 0.95, 0.98,
+                rem <= 300 and 0.40 or 0.72, rem <= 300 and 0.90 or 0.80, rem <= 300 and 0.55 or 0.86
+            )
+        end
+    end
+    GameTooltip:AddLine(" ", 1, 1, 1)
+    local canReset, why = InstanceCap.CanReset()
+    if canReset then
+        GameTooltip:AddLine(L("CAP_RESET_TIP", "Click [Reset] to reset all instances · Drag to move · Right-click to hide"), 0.52, 0.88, 0.74, true)
+    else
+        GameTooltip:AddLine(why or L("CAP_RESET_ERR_INST", "Leave the instance before resetting."), 0.92, 0.52, 0.48, true)
+        GameTooltip:AddLine(L("CAP_TOOLTIP_HINT", "Drag to move · Right-click to hide"), 0.65, 0.72, 0.78, true)
+    end
+    GameTooltip:Show()
+end
+
+local function ensureBadge()
+    if badgeFrame or type(CreateFrame) ~= "function" or not UIParent then return badgeFrame end
+    local f = CreateFrame("Frame", "BayzUI_DungeonGuideInstanceCap", UIParent, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    f:SetSize(236, 28)
+    f:SetClampedToScreen(true)
+    f:SetMovable(true)
+    f:EnableMouse(true)
+    f:RegisterForDrag("LeftButton")
+    f:SetFrameStrata("MEDIUM")
+
+    local saved = ns.db and ns.db.frames and ns.db.frames.instanceCap
+    if type(saved) == "table" and saved[1] then
+        f:SetPoint(saved[1], UIParent, saved[2] or saved[1], saved[3] or 0, saved[4] or 0)
+    else
+        f:SetPoint("TOP", UIParent, "TOP", 0, -148)
+    end
+
+    local look = rawget(_G, "BayzUILook")
+    if type(look) == "table" and type(look.Panel) == "function" then
+        look.Panel(f, "window")
+        if type(look.WindowRim) == "function" then look.WindowRim(f, ACCENT) end
+    elseif f.SetBackdrop then
+        f:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
+        f:SetBackdropColor(0.06, 0.08, 0.11, 0.92)
+        f:SetBackdropBorderColor(ACCENT[1], ACCENT[2], ACCENT[3], 0.85)
+    end
+
+    local label = f:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    label:SetPoint("LEFT", f, "LEFT", 10, 0)
+    label:SetPoint("RIGHT", f, "RIGHT", -64, 0)
+    label:SetJustifyH("LEFT")
+    if label.SetWordWrap then label:SetWordWrap(false) end
+    f.label = label
+
+    local btn = CreateFrame("Button", nil, f, BackdropTemplateMixin and "BackdropTemplate" or nil)
+    btn:SetSize(54, 20)
+    btn:SetPoint("RIGHT", f, "RIGHT", -5, 0)
+    if btn.SetBackdrop then
+        btn:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8x8", edgeFile = "Interface\\Buttons\\WHITE8x8", edgeSize = 1 })
+        btn:SetBackdropColor(0.16, 0.22, 0.28, 0.96)
+        btn:SetBackdropBorderColor(0.32, 0.44, 0.54, 0.90)
+    end
+    local bt = btn:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    bt:SetAllPoints()
+    bt:SetJustifyH("CENTER")
+    bt:SetText(L("CAP_RESET_BTN", "Reset"))
+    btn.label = bt
+    btn:SetScript("OnClick", function()
+        InstanceCap.TryReset()
+        InstanceCap.RefreshUI()
+    end)
+    btn:SetScript("OnEnter", function(self) showTooltip(self) end)
+    btn:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+    f.resetBtn = btn
+
+    f:SetScript("OnDragStart", function(self)
+        if not (InCombatLockdown and InCombatLockdown()) then self:StartMoving() end
+    end)
+    f:SetScript("OnDragStop", function(self)
+        self:StopMovingOrSizing()
+        local p, _, rp, x, y = self:GetPoint()
+        if ns.db then
+            ns.db.frames = type(ns.db.frames) == "table" and ns.db.frames or {}
+            ns.db.frames.instanceCap = { p, rp, floor((x or 0) + 0.5), floor((y or 0) + 0.5) }
+        end
+    end)
+    f:SetScript("OnMouseUp", function(_, button)
+        if button == "RightButton" then
+            forceVisible = false
+            f:Hide()
+            InstanceCap.StopTicker()
+        end
+    end)
+    f:SetScript("OnEnter", function(self) showTooltip(self) end)
+    f:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
+
+    f:Hide()
+    badgeFrame = f
+    return f
+end
+
+function InstanceCap.StopTicker()
+    if refreshTicker and refreshTicker.Cancel then
+        pcall(refreshTicker.Cancel, refreshTicker)
+    end
+    refreshTicker = nil
+end
+
+local function startTicker()
+    if refreshTicker or not (C_Timer and C_Timer.NewTicker) then return end
+    refreshTicker = C_Timer.NewTicker(5, function()
+        if not badgeFrame or not badgeFrame:IsShown() then
+            InstanceCap.StopTicker()
+            return
+        end
+        InstanceCap.RefreshUI()
+    end)
+end
+
+function InstanceCap.ResetPosition()
+    if ns.db and type(ns.db.frames) == "table" then ns.db.frames.instanceCap = nil end
+    if badgeFrame and UIParent then
+        badgeFrame:ClearAllPoints()
+        badgeFrame:SetPoint("TOP", UIParent, "TOP", 0, -148)
+    end
+end
+
+function InstanceCap.ToggleBadge()
+    forceVisible = not forceVisible
+    InstanceCap.RefreshUI()
+end
+
+function InstanceCap.RefreshUI(now)
+    if not isEnabled() then
+        if badgeFrame then badgeFrame:Hide() end
+        InstanceCap.StopTicker()
+        return
+    end
+    local sum = InstanceCap.Summary(now)
+    if sum.used == 0 and not forceVisible then
+        if badgeFrame then badgeFrame:Hide() end
+        InstanceCap.StopTicker()
+        return
+    end
+    local f = ensureBadge()
+    if not f then return end
+
+    local txt
+    if sum.locked then
+        txt = format(L("CAP_FULL_FMT", "Instances %d/%d · Next %s"), sum.used, sum.cap, InstanceCap.FormatDuration(sum.nextFreeIn))
+        f.label:SetTextColor(1.0, 0.42, 0.38)
+    elseif sum.used > 0 then
+        txt = format(L("CAP_BADGE_FMT", "Instances %d/%d · %s"), sum.used, sum.cap, InstanceCap.FormatDuration(sum.nextFreeIn))
+        if sum.used >= sum.cap - 1 then
+            f.label:SetTextColor(1.0, 0.80, 0.36)
+        else
+            f.label:SetTextColor(0.88, 0.94, 0.98)
+        end
+    else
+        txt = format(L("CAP_NEXT_FMT", "Instances 0/%d · Ready"), sum.cap)
+        f.label:SetTextColor(0.55, 0.88, 0.68)
+    end
+    f.label:SetText(txt)
+    if f.resetBtn and f.resetBtn.label then
+        f.resetBtn.label:SetText(L("CAP_RESET_BTN", "Reset"))
+        local canReset = InstanceCap.CanReset()
+        f.resetBtn:SetAlpha(canReset and 1.0 or 0.45)
+    end
+    local wantW = max(210, floor((f.label.GetStringWidth and f.label:GetStringWidth() or 140) + 84))
+    f:SetWidth(wantW)
+    f:Show()
+    startTicker()
+end
+
+local function checkCurrentZone()
+    if type(IsInInstance) ~= "function" then return end
+    local ok, inInst, instType = pcall(IsInInstance)
+    if not ok or not inInst or instType ~= "party" then
+        lastInsideKey = nil
+        InstanceCap.RefreshUI()
+        return
+    end
+    local instName, instID = "", 0
+    if type(GetInstanceInfo) == "function" then
+        local okI, n, _, _, _, _, _, _, id = pcall(GetInstanceInfo)
+        if okI then
+            instName = ns.CoerceSafeString and ns.CoerceSafeString(n) or (type(n) == "string" and n or "")
+            instID = ns.CoerceSafeNumber and ns.CoerceSafeNumber(id) or tonumber(id) or 0
+        end
+    end
+    local uid
+    if type(UnitGUID) == "function" and ns.InstanceUIDFromGUID then
+        uid = ns.InstanceUIDFromGUID(UnitGUID("target")) or ns.InstanceUIDFromGUID(UnitGUID("mouseover"))
+    end
+    InstanceCap.RecordEntry(instName, instID, uid)
+end
+
+local ef = type(CreateFrame) == "function" and CreateFrame("Frame") or nil
+if ef then
+    pcall(ef.RegisterEvent, ef, "PLAYER_ENTERING_WORLD")
+    pcall(ef.RegisterEvent, ef, "ZONE_CHANGED_NEW_AREA")
+    pcall(ef.RegisterEvent, ef, "GROUP_ROSTER_UPDATE")
+    pcall(ef.RegisterEvent, ef, "PLAYER_REGEN_DISABLED")
+    pcall(ef.RegisterEvent, ef, "PLAYER_REGEN_ENABLED")
+    ef:SetScript("OnEvent", function(_, ev)
+        if ev == "PLAYER_ENTERING_WORLD" or ev == "ZONE_CHANGED_NEW_AREA" then
+            checkCurrentZone()
+        else
+            InstanceCap.RefreshUI()
+        end
+    end)
+end
+
+ns.ToggleInstanceCapBadge = InstanceCap.ToggleBadge
+ns.RefreshInstanceCap = InstanceCap.RefreshUI

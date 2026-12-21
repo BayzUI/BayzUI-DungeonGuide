@@ -3879,7 +3879,8 @@ function GPS.SeedFromAnchor(key, sx, sy, sz, page)
         dist3 = sqrt(dx * dx + dy * dy + dz * dz)
     end
 
-    if state.locked and fixAge <= 2.0 and dist3 <= 35.0 then
+    local keepDist = (state.solveMode == "clamped2d") and 22.0 or 35.0
+    if state.locked and fixAge <= 2.0 and dist3 <= keepDist then
         return false
     end
 
@@ -3901,9 +3902,17 @@ function GPS.SeedFromAnchor(key, sx, sy, sz, page)
         state.page = page or state.page
     end
 
-    if wasLocked and (dist3 > 45.0 or fixAge > FIX_STALE_SEC) then
+    local unlockDist = (state.solveMode == "clamped2d") and 25.0 or 45.0
+    if wasLocked and (dist3 > unlockDist or fixAge > FIX_STALE_SEC) then
         state.lastFixAt = 0
         state.locked = false
+        -- Flush pre-anchor star/clamped buffers so stale observations from a drifted fix
+        -- cannot immediately re-lock IndoorGPS back to the wrong room.
+        state.obs = {}
+        state.clampedPosObs = {}
+        state.lastReadNodeId = nil
+        state.lastSolveAt = now
+        state.lastClampedSolveAt = now
     end
     return true
 end

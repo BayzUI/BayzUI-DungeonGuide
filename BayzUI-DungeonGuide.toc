@@ -58,6 +58,7 @@ Modules\ProgressTracker.lua
 Modules\IndoorGPS.lua
 Modules\PlayerTracker.lua
 Modules\DungeonSettlement.lua
+Modules\InstanceCap.lua
 Modules\ForeverCompanion.lua
 Modules\EntranceArrow.lua
 UI\DungeonMapWindow.lua

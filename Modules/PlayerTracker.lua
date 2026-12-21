@@ -369,6 +369,13 @@ local function safeUnitNonHostile(unit)
     return not ns.IsTruthySafeValue(ns.UnwrapSafeValue(UnitCanAttack, "player", unit))
 end
 
+local function safeUnitVisible(unit)
+    if type(UnitIsVisible) ~= "function" then return true end
+    local v = ns.UnwrapSafeValue(UnitIsVisible, unit)
+    if not ns.IsReadableValue(v) then return true end
+    return v == true
+end
+
 local function safePlayerInCombat()
     if type(UnitAffectingCombat) == "function" then
         return ns.IsTruthySafeValue(ns.UnwrapSafeValue(UnitAffectingCombat, "player"))
@@ -1381,10 +1388,12 @@ local function applyPackFusion(now, d, anchors, legCum, area, unkilledLeg)
     state.lastStepAt = now
     state.dirtyVisual = true
 
+    local snappedFar = (not state.freeActive) or (not state.freeX) or (not state.freeY)
     if state.freeActive and state.freeX and state.freeY and lg then
         local _, _, _, _, ax, ay, az = evalLegPose(lg, snapYd)
         local dFree = math_sqrt((state.freeX - ax) ^ 2 + (state.freeY - ay) ^ 2 + ((state.freeZ or az) - az) ^ 2)
         if bestKind == "loot" or dFree > 45 then
+            snappedFar = true
             syncFreeFromLeg(anchors, bestLeg, snapYd)
         elseif dFree > 26 then
             local b = bestStrong and 0.35 or 0.20
@@ -1393,6 +1402,11 @@ local function applyPackFusion(now, d, anchors, legCum, area, unkilledLeg)
         end
     else
         syncFreeFromLeg(anchors, bestLeg, snapYd)
+    end
+
+    if bestKind == "loot" or bestStrong or snappedFar then
+        lastGpsHold.active = false
+        seedIndoorGps(d, state.freeX, state.freeY, state.freeZ, state.freePage)
     end
 
     Location.near = (bestKind == "loot" or bestStrong) and bestLeg or nil
@@ -1442,14 +1456,20 @@ local function applyFusion(now)
             targetHandled = true
             local near = safeUnitNear("target")
             local dead = safeUnitDead("target")
+            local bestCand = cands and chooseBestCandidate(anchors, cands, area, unkilledLeg) or nil
+            -- CheckInteractDistance returns false on dead enemy corpses in WoW; allow explicitly
+            -- targeted visible boss/unique corpses (e.g. clicking Zum'rah's corpse at your feet).
+            local deadBossOrUnique = dead and bestCand ~= nil
+                and (bestCand.boss or #cands == 1) and safeUnitVisible("target")
 
-            if near or not dead or (cands and safeUnitNonHostile("target")) then
+            if near or not dead or deadBossOrUnique or (cands and safeUnitNonHostile("target")) then
                 local baseW = near and W_TARGET_NEAR or W_TARGET_FAR
-                if cands then
-                    local c = chooseBestCandidate(anchors, cands, area, unkilledLeg)
-                    if c.boss then baseW = baseW * 1.25 end
-                    local w = baseW / (1 + (c.rad or 15) / 30)
-                    pushObs((legCum[c.leg] or 0) + (c.distYd or 0), c.leg, c.distYd or 0, c.rad or 15, w, c.boss and "boss" or "npc", near or c.boss)
+                if bestCand then
+                    if bestCand.boss then baseW = baseW * 1.25 end
+                    local w = baseW / (1 + (bestCand.rad or 15) / 30)
+                    pushObs((legCum[bestCand.leg] or 0) + (bestCand.distYd or 0), bestCand.leg, bestCand.distYd or 0,
+                        bestCand.rad or 15, w, bestCand.boss and "boss" or "npc",
+                        near or bestCand.boss or deadBossOrUnique)
                 else
                     pushPackObs(targetNpc, pSegs, baseW, "npc", near)
                 end
@@ -1461,7 +1481,8 @@ local function applyFusion(now)
         if sa then
             local near = safeUnitNear("target")
             local dead = safeUnitDead("target")
-            if near or not dead or safeUnitNonHostile("target") then
+            local deadBoss = dead and isBoss and safeUnitVisible("target")
+            if near or not dead or deadBoss or safeUnitNonHostile("target") then
                 local baseW = near and W_TARGET_NEAR or W_TARGET_FAR
                 if isBoss then baseW = baseW * 1.25 end
                 pushObs((legCum[sa.leg] or 0) + (sa.distYd or 0), sa.leg, sa.distYd or 0, 12, baseW, isBoss and "boss" or "npc", near or isBoss)
@@ -1517,8 +1538,9 @@ local function applyFusion(now)
             local baseW = near and W_MOUSE_NEAR or W_MOUSE_FAR
             if cands then
                 local c = chooseBestCandidate(anchors, cands, area, unkilledLeg)
-                local w = baseW / (1 + (c.rad or 18) / 30)
-                pushObs((legCum[c.leg] or 0) + (c.distYd or 0), c.leg, c.distYd or 0, c.rad or 18, w, c.boss and "boss" or "npc", near)
+                local mBaseW = c.boss and (baseW * 1.25) or baseW
+                local w = mBaseW / (1 + (c.rad or 18) / 30)
+                pushObs((legCum[c.leg] or 0) + (c.distYd or 0), c.leg, c.distYd or 0, c.rad or 18, w, c.boss and "boss" or "npc", near or c.boss)
             else
                 pushPackObs(mouseNpc, pSegs, baseW, "npc", near)
             end
@@ -1528,7 +1550,8 @@ local function applyFusion(now)
             local baseW = near and W_MOUSE_NEAR or W_MOUSE_FAR
             local m = getStepMatchers(d, anchors)
             local isBoss = m and m.isBoss and m.isBoss[mouseNpc] == true
-            pushObs((legCum[sa.leg] or 0) + (sa.distYd or 0), sa.leg, sa.distYd or 0, 12, baseW, isBoss and "boss" or "npc", near)
+            local mBaseW = isBoss and (baseW * 1.25) or baseW
+            pushObs((legCum[sa.leg] or 0) + (sa.distYd or 0), sa.leg, sa.distYd or 0, 12, mBaseW, isBoss and "boss" or "npc", near or isBoss)
         end
     elseif mouseNpc and now >= mouseExpires then
         mouseNpc = nil
@@ -1641,6 +1664,7 @@ local function applyFusion(now)
     end
 
     if bestKind == "loot" or bestKind == "boss" or strongHits > 0 then
+        lastGpsHold.active = false
         seedIndoorGps(d, state.freeX, state.freeY, state.freeZ, state.freePage)
     end
 
@@ -2246,6 +2270,7 @@ local function snapToStepAnchor(d, anchors, sid, src, conf, rad, now)
     state.lastStepAt = now
     state.dirtyVisual = true
     syncFreeFromLeg(anchors, sa.leg, sa.distYd or 0)
+    lastGpsHold.active = false
     seedIndoorGps(d, state.freeX or sa.x, state.freeY or sa.y, state.freeZ or sa.z, state.freePage or sa.page)
     Location.near = sa.leg
     Location.plate = sa.leg
@@ -2532,6 +2557,7 @@ function Location.onStepCompleted(d, stepIndex)
     state.lastStepAt = now
     state.dirtyVisual = true
     syncFreeFromLeg(anchors, nextLeg, nextDist)
+    lastGpsHold.active = false
     seedIndoorGps(d, state.freeX or sa.x, state.freeY or sa.y, state.freeZ or sa.z, state.freePage or sa.page)
     maybeBroadcast(now, true)
     scheduleRedraw()
@@ -2745,6 +2771,7 @@ function Location.SetManualStep(d, stepIndex)
     state.manualLockUntil = now + 2.5
     state.dirtyVisual = true
     syncFreeFromLeg(anchors, sa.leg, sa.distYd or 0)
+    lastGpsHold.active = false
     seedIndoorGps(d, state.freeX or sa.x, state.freeY or sa.y, state.freeZ or sa.z, state.freePage or sa.page)
     Location.ResetSmoothing()
     maybeBroadcast(now, true)

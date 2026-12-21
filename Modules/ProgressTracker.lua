@@ -30,6 +30,7 @@ local DEFAULTS = {
     mapStyle = "blizzard",
     viewOfficial = false,
     dungeonSettlement = true, settlementAuction = false, settlementDuration = 10,
+    instanceCapBadge = true, instanceEntries = {},
     showPlayerLoc = true, indoorGps = true, sharePlayerLoc = true, playerArrowStyle = "cyan",
     fieldMap = false, fieldSize = 240, fieldOpacity = 0.65, fieldZoom = 1, fieldStyle = "default", fieldMapKey = "",
     rpgMode = false, rpgUnlocked = {}, lootWishlist = {}, smDoorHints = {}, floorPrefs = {}, npcDisplayCache = {},
@@ -1272,6 +1273,7 @@ function DungeonProgressTracker.onSystemMessage(msg)
         end
     end
     DungeonProgressTracker.seedDamageMeterSessions()
+    if ns.InstanceCap and ns.InstanceCap.MarkReset then ns.InstanceCap.MarkReset() end
     ns.Print(L.RESET_SEEN:format(translationHelper(list[1].name)))
     ns.RefreshAll()
 end
@@ -2318,6 +2320,8 @@ SlashCmdList.BAYZUIDUNGEONGUIDE = function(msg)
             ns.Print(("item %d: info=%s name=%s exists=%s state=%s"):format(entityID, tostring(full), tostring(short),
                 tostring(ns.IsReadableValue(exists) and exists), ns.ItemState(entityID)))
         end
+    elseif cmd == "cap" or cmd == "limit" or cmd == "횟수" or cmd == "인던횟수" then
+        if ns.InstanceCap and ns.InstanceCap.ToggleBadge then ns.InstanceCap.ToggleBadge() end
     elseif cmd == "debug" then DungeonProgressTracker.printDebugMessage()
     elseif cmd == "verbose" then ns.db.debug = not ns.db.debug; ns.Print("debug " .. ns.FormatEnabledStateLabel(ns.db.debug))
     else
