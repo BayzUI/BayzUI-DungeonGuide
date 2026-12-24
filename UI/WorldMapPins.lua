@@ -303,14 +303,20 @@ function PinMixin:OnMouseEnter()
         local place = e and ((apiInfo and ns.CoerceSafeString(apiInfo.name) or (e.zone and translationHelper(e.zone)) or "")
             .. ("  %.1f, %.1f"):format(e.x, e.y)) or nil
         local note = e and e.note and translationHelper(e.note) or nil
-        local name = d.alternateEntrance and ns.EntranceName(d, e) or d.name
-        rows[i] = { name = name, levels = d.levels, place = place, note = note }
+        local name = (e and e.isSpiritShortcut and ns.EntranceName(d, e)) or (d.alternateEntrance and ns.EntranceName(d, e)) or d.name
+        rows[i] = { name = name, levels = e and e.isSpiritShortcut and "" or d.levels, place = place, note = note, spirit = e and e.isSpiritShortcut }
     end
     for i, row in ipairs(rows) do
-        GameTooltip:AddLine(translationHelper(row.name) .. "  |cffffffff" .. (row.levels or "") .. "|r", 1, 0.82, 0, true)
+        local titleText = translationHelper(row.name) .. (row.levels and row.levels ~= "" and ("  |cffffffff" .. row.levels .. "|r") or "")
+        if row.spirit then
+            GameTooltip:AddLine(titleText, 0.58, 0.88, 1.0, true)
+        else
+            GameTooltip:AddLine(titleText, 1, 0.82, 0, true)
+        end
         local nextRow = rows[i + 1]
-        if not nextRow or nextRow.place ~= row.place or nextRow.note ~= row.note then
-            if row.place then GameTooltip:AddLine(row.place, 0.8, 0.8, 0.8, true) end
+        local samePlace = nextRow and nextRow.place == row.place
+        if not samePlace or nextRow.note ~= row.note then
+            if row.place and not samePlace then GameTooltip:AddLine(row.place, 0.8, 0.8, 0.8, true) end
             if row.note then GameTooltip:AddLine(row.note, 0.8, 0.8, 0.8, true) end
         end
     end
@@ -379,10 +385,16 @@ function PinMixin:OnMouseClickAction(button)
         for i, d in ipairs(entries) do
             local e = entrances and entrances[i]
             local name = translationHelper(ns.EntranceName(d, e))
-            if d.alternateEntrance and e and e.zone then name = name .. " · " .. translationHelper(e.zone) end
-            rootDescription:CreateButton(name .. "  |cffffffff" .. (d.levels or "") .. "|r", function()
-                WorldMapPinProvider.activateDungeon(d, guide, e)
-            end)
+            if e and e.isSpiritShortcut then
+                rootDescription:CreateButton("|cff94e0ff" .. name .. "|r", function()
+                    WorldMapPinProvider.activateDungeon(d, true, e)
+                end)
+            else
+                if d.alternateEntrance and e and e.zone then name = name .. " · " .. translationHelper(e.zone) end
+                rootDescription:CreateButton(name .. "  |cffffffff" .. (d.levels or "") .. "|r", function()
+                    WorldMapPinProvider.activateDungeon(d, guide, e)
+                end)
+            end
         end
         rootDescription:CreateDivider()
         rootDescription:CreateTitle("|cff8c8c8cBayzUI - Dungeon Guide|r")
@@ -458,6 +470,8 @@ function MapDataProvider:RefreshAllData()
         local first, other = WorldMapPinProvider.resolveDungeonEntrancePoint(d)
         if first and (not ns.WorldMapMatches or ns.WorldMapMatches(d, first)) then addEntrance(d, first) end
         if other and (not ns.WorldMapMatches or ns.WorldMapMatches(d, other)) then addEntrance(d, other) end
+        local spirit = ns.GetSpiritShortcut and ns.GetSpiritShortcut(d) or nil
+        if spirit and (not ns.WorldMapMatches or ns.WorldMapMatches(d, spirit)) then addEntrance(d, spirit) end
     end
     for _, group in ipairs(groups) do self.pins[#self.pins + 1] = acquirePin(map, TEMPLATE, group) end
     self:PlaceLabels()

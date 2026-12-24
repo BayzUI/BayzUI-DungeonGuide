@@ -449,6 +449,132 @@ function DungeonProgressTracker.restoreWingProgress(anchorTarget, dataEntry)
     return true
 end
 
+-- Raid lockouts: the game's own raid info decides which bosses count as killed.
+local RECENT_KILL_SEC = 60
+local recentKills = {}
+
+function DungeonProgressTracker.raidLockFor(dataEntry)
+    if not (dataEntry and dataEntry.raidSize and ns.char and type(ns.char.raidLocks) == "table") then return nil end
+    local lock = ns.char.raidLocks[dataEntry.key]
+    if type(lock) == "table" and type(lock.killed) == "table" and (tonumber(lock.resetAt) or 0) > time() then return lock end
+    return nil
+end
+
+function ns.StepDoneTable(dataEntry)
+    local anchorTarget = ns.char.progress
+    if anchorTarget.key == dataEntry.key then return anchorTarget.done end
+    local lock = dataEntry.raidSize and DungeonProgressTracker.raidLockFor(dataEntry)
+    return lock and lock.killed or nil
+end
+
+-- The raid info answers a little late after a kill; until then the kill the player saw counts.
+function DungeonProgressTracker.isRecentKill(dataEntry, step)
+    return time() - (recentKills[dataEntry.key .. ":" .. step.id] or 0) <= RECENT_KILL_SEC
+end
+
+function DungeonProgressTracker.applyRaidLock(dataEntry)
+    local anchorTarget = ns.char.progress
+    local lock = DungeonProgressTracker.raidLockFor(dataEntry)
+    if not lock or anchorTarget.key ~= dataEntry.key then return false end
+    local changed = false
+    if anchorTarget.lockID ~= nil and anchorTarget.lockID ~= lock.id then
+        anchorTarget.members, anchorTarget.done, anchorTarget.history = nil, {}, {}
+        anchorTarget.zone, anchorTarget.lastLoc = nil, nil
+        changed = true
+    end
+    anchorTarget.lockID = lock.id
+    anchorTarget.done = anchorTarget.done or {}
+    anchorTarget.history = anchorTarget.history or {}
+    local done, history = anchorTarget.done, anchorTarget.history
+    for i, step in ipairs(dataEntry.steps) do
+        local killed = lock.killed[step.id]
+        if killed == true and not done[step.id] then
+            done[step.id] = true
+            history[#history + 1] = step.id
+            if anchorTarget.members then anchorTarget.members[step.id] = nil end
+            for before = i - 1, 1, -1 do
+                local prior = dataEntry.steps[before]
+                if prior.kind == "boss" then break end
+                if prior.kind ~= "rare" and not prior.optional then done[prior.id] = true end
+            end
+            changed = true
+        elseif killed == false and done[step.id] and not DungeonProgressTracker.isRecentKill(dataEntry, step) then
+            done[step.id] = nil
+            for hi = #history, 1, -1 do
+                if history[hi] == step.id then table.remove(history, hi) end
+            end
+            changed = true
+        end
+    end
+    return changed
+end
+
+function DungeonProgressTracker.readRaidLock(dataEntry, count)
+    for index = 1, count do
+        local name, id, reset, difficulty, locked, extended, _, _, _, _, encounters, _, _, map =
+            ns.UnwrapSafeValue(GetSavedInstanceInfo, index)
+        name, reset, map = ns.CoerceSafeString(name), ns.CoerceSafeNumber(reset), ns.CoerceSafeNumber(map)
+        local ours
+        if map then ours = DungeonProgressTracker.listHas(dataEntry.instanceIDs, map)
+        else ours = DungeonProgressTracker.nameMatches(dataEntry, name) end
+        if ours and reset and reset > 0 and (ns.IsTruthySafeValue(locked) or ns.IsTruthySafeValue(extended)) then
+            local killed, any = {}, false
+            local isComplete = type(C_RaidLocks) == "table" and C_RaidLocks.IsEncounterComplete
+            for _, step in ipairs(dataEntry.steps) do
+                if step.encounterID and type(isComplete) == "function" then
+                    local complete = ns.UnwrapSafeValue(isComplete, map or dataEntry.instanceIDs[1], step.encounterID,
+                        ns.CoerceSafeNumber(difficulty))
+                    if ns.IsReadableValue(complete) then killed[step.id], any = complete == true, true end
+                end
+            end
+            for e = 1, math.min(ns.CoerceSafeNumber(encounters) or 0, 50) do
+                local bossName, _, dead = ns.UnwrapSafeValue(GetSavedInstanceEncounterInfo, index, e)
+                local _, step = DungeonProgressTracker.stepByName(dataEntry, ns.CoerceSafeString(bossName))
+                if step and step.kind == "boss" and ns.IsReadableValue(dead) then
+                    killed[step.id], any = killed[step.id] == true or dead == true, true
+                end
+            end
+            for _, step in ipairs(dataEntry.steps) do
+                if killed[step.id] == false and DungeonProgressTracker.isRecentKill(dataEntry, step) then killed[step.id] = true end
+            end
+            return { id = ns.CoerceSafeNumber(id) or 0, resetAt = time() + reset, killed = killed }, any
+        end
+    end
+end
+
+function DungeonProgressTracker.syncRaidLocks()
+    if not (ns.char and ns.char.progress and ns.Dungeons) then return end
+    local count = ns.CoerceSafeNumber(ns.UnwrapSafeValue(GetNumSavedInstances))
+    if not count then return end
+    if type(ns.char.raidLocks) ~= "table" then ns.char.raidLocks = {} end
+    local locks, changed = ns.char.raidLocks, false
+    for _, dataEntry in ipairs(ns.Dungeons) do
+        if dataEntry.raidSize then
+            local old = locks[dataEntry.key]
+            local lock, any = DungeonProgressTracker.readRaidLock(dataEntry, math.min(count, 200))
+            if lock and not any and type(old) == "table" and old.id == lock.id then lock.killed = old.killed or {} end
+            if (lock == nil) ~= (old == nil) then changed = true end
+            if lock and type(old) == "table" and type(old.killed) == "table" then
+                for _, step in ipairs(dataEntry.steps) do
+                    if lock.killed[step.id] ~= old.killed[step.id] then changed = true; break end
+                end
+            end
+            locks[dataEntry.key] = lock
+            if DungeonProgressTracker.applyRaidLock(dataEntry) then changed = true end
+        end
+    end
+    if changed and ns.RefreshAll then ns.RefreshAll() end
+end
+
+function DungeonProgressTracker.requestRaidLocks(delay)
+    if type(RequestRaidInfo) ~= "function" then return end
+    if delay and C_Timer and C_Timer.After then
+        C_Timer.After(delay, function() pcall(RequestRaidInfo) end)
+    else
+        pcall(RequestRaidInfo)
+    end
+end
+
 function DungeonProgressTracker.resolveProgress(dataEntry)
     local anchorTarget = ns.char.progress
     if anchorTarget.key ~= dataEntry.key then
@@ -456,21 +582,21 @@ function DungeonProgressTracker.resolveProgress(dataEntry)
         if not DungeonProgressTracker.restoreWingProgress(anchorTarget, dataEntry) then
             anchorTarget.key = dataEntry.key; anchorTarget.members = nil; anchorTarget.done = {}; anchorTarget.history = {}; anchorTarget.lastSeen = time()
         end
+        anchorTarget.lockID = nil
+        DungeonProgressTracker.applyRaidLock(dataEntry)
     end
     return anchorTarget
 end
 
 function ns.IsRouteStepCompleted(dataEntry, i)
-    local anchorTarget = ns.char.progress
-    return anchorTarget.key == dataEntry.key and anchorTarget.done[dataEntry.steps[i].id] == true
+    local doneTbl = ns.StepDoneTable(dataEntry)
+    return doneTbl ~= nil and doneTbl[dataEntry.steps[i].id] == true
 end
 ns._defaultIsRouteStepCompleted = ns.IsRouteStepCompleted
 
 function ns.ComputeDungeonProgressCounts(dataEntry)
     local steps = dataEntry.steps
-    local anchorTarget = ns.char.progress
-    local sameKey = anchorTarget.key == dataEntry.key
-    local doneTbl = sameKey and anchorTarget.done or nil
+    local doneTbl = ns.StepDoneTable(dataEntry)
     local visFn = ns.IsRouteStepVisibleOnFloor
     local fastVis = (visFn ~= nil and visFn == ns._defaultIsRouteStepVisibleOnFloor)
     local doneFn = ns.IsRouteStepCompleted
@@ -558,12 +684,10 @@ local nextStepCache = {}
 
 function DungeonProgressTracker.resolveLastDoneMain(dataEntry)
     local steps = dataEntry.steps
-    local anchorTarget = ns.char.progress
-    local sameKey = anchorTarget.key == dataEntry.key
-    local doneTbl = sameKey and anchorTarget.done or nil
+    local doneTbl = ns.StepDoneTable(dataEntry)
     local doneFn = ns.IsRouteStepCompleted
     local fastDone = (doneFn ~= nil and doneFn == ns._defaultIsRouteStepCompleted)
-    if fastDone and (not sameKey or not doneTbl) then return 0 end
+    if fastDone and not doneTbl then return 0 end
     local visFn = ns.IsRouteStepVisibleOnFloor
     local fastVis = (visFn ~= nil and visFn == ns._defaultIsRouteStepVisibleOnFloor)
     for i = #steps, 1, -1 do
@@ -642,13 +766,13 @@ function ns.ResolveNextIncompleteStep(dataEntry)
     if nSteps == 0 then return end
     local anchorTarget = ns.char.progress
     local sameKey = anchorTarget.key == dataEntry.key
-    local doneTbl = sameKey and anchorTarget.done or nil
+    local doneTbl = ns.StepDoneTable(dataEntry)
     local visFn = ns.IsRouteStepVisibleOnFloor
     local fastVis = (visFn ~= nil and visFn == ns._defaultIsRouteStepVisibleOnFloor)
     local doneFn = ns.IsRouteStepCompleted
     local fastDone = (doneFn ~= nil and doneFn == ns._defaultIsRouteStepCompleted)
 
-    if fastDone and (not sameKey or not doneTbl or next(doneTbl) == nil) then
+    if fastDone and (not doneTbl or next(doneTbl) == nil) then
         for i = 1, nSteps do
             local step = steps[i]
             if not step.optional and step.kind ~= "fork" then
@@ -840,6 +964,14 @@ function ns.SetRouteStepCompleted(dataEntry, i, value, auto)
         end
     end
     if value then
+        if auto then
+            recentKills[dataEntry.key .. ":" .. step.id] = time()
+            if dataEntry.raidSize then
+                local lock = DungeonProgressTracker.raidLockFor(dataEntry)
+                if lock then lock.killed[step.id] = true end
+                DungeonProgressTracker.requestRaidLocks(3)
+            end
+        end
 
         if step.kind == "boss" then
             for subIndex = i - 1, 1, -1 do
@@ -881,6 +1013,7 @@ function ns.ResetProgress(dataEntry)
     if anchorTarget.key == dataEntry.key then
         anchorTarget.members = nil; anchorTarget.done = {}; anchorTarget.history = {}; anchorTarget.zone = nil; anchorTarget.lastLoc = nil; anchorTarget.lastSeen = time()
         unitState.rareSeen = {}
+        DungeonProgressTracker.applyRaidLock(dataEntry)
         if dataEntry == unitState.current and ns.PlayerLocation and ns.PlayerLocation.reset then
             ns.PlayerLocation.reset(dataEntry)
         end
@@ -1073,18 +1206,25 @@ function DungeonProgressTracker.enterDungeon(dataEntry)
     if anchorTarget.key ~= dataEntry.key then
         DungeonProgressTracker.stashWingProgress(anchorTarget)
         restored = DungeonProgressTracker.restoreWingProgress(anchorTarget, dataEntry)
+        anchorTarget.lockID = nil
     end
+    -- A raid keeps its kills until the lock runs out, however long the player was away.
+    local held = DungeonProgressTracker.raidLockFor(dataEntry)
+    local expired = anchorTarget.lockID ~= nil and not held
     local stale = (time() - (anchorTarget.lastSeen or 0)) > RUN_STALE_SEC
     local finished = false
     if anchorTarget.key == dataEntry.key then
         local done, grandTotal = ns.ComputeDungeonProgressCounts(dataEntry)
         finished = grandTotal > 0 and done >= grandTotal
     end
-    if not restored and (anchorTarget.key ~= dataEntry.key or stale or finished) then
+    if not restored and (anchorTarget.key ~= dataEntry.key or expired or ((stale or finished) and not held)) then
         anchorTarget.key = dataEntry.key; anchorTarget.members = nil; anchorTarget.done = {}; anchorTarget.history = {}; anchorTarget.zone = nil; anchorTarget.lastLoc = nil
+        anchorTarget.lockID = nil
         unitState.rareSeen = {}
-        ns.Print(L.NEW_RUN:format(translationHelper(dataEntry.name)))
+        if not held then ns.Print(L.NEW_RUN:format(translationHelper(dataEntry.name))) end
     end
+    DungeonProgressTracker.applyRaidLock(dataEntry)
+    if dataEntry.raidSize then DungeonProgressTracker.requestRaidLocks() end
     anchorTarget.lastSeen = time()
     unitState.current = dataEntry
     unitState.viewed = dataEntry
@@ -1261,7 +1401,7 @@ function DungeonProgressTracker.onSystemMessage(msg)
         if type(ns.char.wingProgress) == "table" then
             ns.char.wingProgress[dataEntry.key] = nil
         end
-        if anchorTarget.key == dataEntry.key then
+        if anchorTarget.key == dataEntry.key and not DungeonProgressTracker.raidLockFor(dataEntry) then
             anchorTarget.members = nil
             anchorTarget.done = {}
             anchorTarget.history = {}
@@ -1358,7 +1498,7 @@ function DungeonProgressTracker.noteInstance(unit)
     if not zone then return end
     local anchorTarget = ns.char.progress
     if anchorTarget.key ~= dataEntry.key then return end
-    if anchorTarget.zone and anchorTarget.zone ~= zone then
+    if anchorTarget.zone and anchorTarget.zone ~= zone and not DungeonProgressTracker.raidLockFor(dataEntry) then
         local any = false
         for _ in pairs(anchorTarget.done) do any = true; break end
         anchorTarget.members = nil
@@ -1763,6 +1903,7 @@ local EVENTS = {
     "UPDATE_MOUSEOVER_UNIT", "UNIT_TARGET", "CHAT_MSG_SYSTEM", "CHAT_MSG_ADDON", "GET_ITEM_INFO_RECEIVED", "ITEM_DATA_LOAD_RESULT",
     "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED",
     "QUEST_LOG_UPDATE", "QUEST_ACCEPTED", "QUEST_TURNED_IN", "QUEST_REMOVED", "BAG_UPDATE_DELAYED", "BANKFRAME_OPENED", "PLAYERBANKSLOTS_CHANGED", "UPDATE_FACTION",
+    "UPDATE_INSTANCE_INFO",
 }
 for _, recordEntry in ipairs(EVENTS) do pcall(eventFrame.RegisterEvent, eventFrame, recordEntry) end
 
@@ -1790,7 +1931,9 @@ EVENT_DISPATCH_TABLE.PLAYER_LOGOUT = function()
         if Location.saveState then Location.saveState() end
     end
 end
+EVENT_DISPATCH_TABLE.UPDATE_INSTANCE_INFO = function() DungeonProgressTracker.syncRaidLocks() end
 EVENT_DISPATCH_TABLE.PLAYER_ENTERING_WORLD = function(isInitialLogin, isReloadingUi)
+    DungeonProgressTracker.requestRaidLocks()
     ns._playerFaction = nil
     nextStepCache.d = nil
     if Location.setReloading then
@@ -2303,6 +2446,21 @@ SlashCmdList.BAYZUIDUNGEONGUIDE = function(msg)
     elseif cmd == "entrance" and rest == "clear" then
         if unitState.viewed then ns.db.entrances[unitState.viewed.key] = nil end
         if ns.RefreshWorldMap then ns.RefreshWorldMap() end
+    elseif cmd == "spirit" or cmd == "유령" then
+        local d = (unitState.viewed and unitState.viewed.spiritShortcut and unitState.viewed) or (ns.DungeonByKey and ns.DungeonByKey["barrow-deeps"])
+        if rest == "set" or rest == "저장" then
+            if ns.SaveSpiritShortcutHere then ns.SaveSpiritShortcutHere(d) end
+        elseif rest == "clear" or rest == "reset" or rest == "초기화" then
+            if ns.ClearSpiritShortcut then ns.ClearSpiritShortcut(d) end
+        elseif d then
+            local sc = ns.GetSpiritShortcut and ns.GetSpiritShortcut(d) or d.spiritShortcut
+            if sc and ns.StartEntrance then
+                ns.StartEntrance(d, sc)
+                if ns.WorldMapPinProvider and ns.WorldMapPinProvider.setEntranceWaypoint then
+                    ns.WorldMapPinProvider.setEntranceWaypoint(d, sc)
+                end
+            end
+        end
     elseif cmd == "edit" then ns.SetEditMode(not unitState.edit)
     elseif cmd == "export" then ns.ShowExport()
     elseif cmd == "donate" or cmd == "support" or cmd == "후원" then ns.ShowDonate()

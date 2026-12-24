@@ -1,4 +1,4 @@
-## Interface: 16001
+## Interface: 16001, 16002
 ## Title: BayzUI - Dungeon Guide
 ## Title-enUS: BayzUI - Dungeon Guide
 ## Title-koKR: BayzUI - Dungeon Guide

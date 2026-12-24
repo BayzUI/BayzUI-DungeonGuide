@@ -26,7 +26,24 @@ function ns.GetDungeonEntrances(d)
     return saved or d.entrance, other
 end
 
+function ns.GetSpiritShortcut(d)
+    if not d then return nil end
+    local base = d.spiritShortcut
+    local saved = ns.db and type(ns.db.spiritShortcuts) == "table" and ns.db.spiritShortcuts[d.key] or nil
+    if saved and saved.map and saved.x and saved.y then
+        return {
+            map = saved.map, x = saved.x, y = saved.y, approx = false, isSpiritShortcut = true,
+            zone = saved.zone or (base and base.zone),
+            label = (base and base.label) or saved.label,
+            note = (base and base.note) or saved.note,
+            destMap = base and base.destMap, destX = base and base.destX, destY = base and base.destY,
+        }
+    end
+    return base
+end
+
 function ns.EntranceName(d, e)
+    if e and e.label then return e.label end
     if e and not e.label and d.alternateEntrance then
         if e.map == d.alternateEntrance.map then e = d.alternateEntrance
         elseif e.map == d.entrance.map then e = d.entrance end
@@ -270,7 +287,7 @@ function ns.StartEntrance(d, entrance)
     end
 
     targetKey = d
-    targetEntrance = d.alternateEntrance and (e == d.entrance or e == d.alternateEntrance) and e or nil
+    targetEntrance = (e and e.isSpiritShortcut and e) or (d.alternateEntrance and (e == d.entrance or e == d.alternateEntrance) and e) or nil
     entCacheMap, entCacheWPos, lastArrowText = nil, nil, nil
     local name = translationHelper(ns.EntranceName(d, e))
     if tryStartSharedArrow(e, name) then
@@ -324,6 +341,36 @@ function ns.SaveEntranceHere(d)
     if targetKey == d then targetEntrance = nil end
     if ns.RefreshWorldMap then ns.RefreshWorldMap() end
     ns.Print(L.ENTRANCE_SET:format(translationHelper(d.name), coordX * 100, coordY * 100))
+end
+
+function ns.SaveSpiritShortcutHere(d)
+    d = d or (unitState.viewed and unitState.viewed.spiritShortcut and unitState.viewed) or (ns.DungeonByKey and ns.DungeonByKey["barrow-deeps"])
+    if not d then return false end
+    local _, itype = ns.InstanceInfo()
+    local map, coordX, coordY = EntranceArrowNavigator.resolvePlayerMapPos()
+    if (itype and itype ~= "none") or not map then
+        ns.Print(L.ENTRANCE_NOPOS)
+        return false
+    end
+    if type(ns.db.spiritShortcuts) ~= "table" then ns.db.spiritShortcuts = {} end
+    local z = EntranceArrowNavigator.resolveZoneName(map)
+    ns.db.spiritShortcuts[d.key] = { map = map, x = coordX * 100, y = coordY * 100, zone = { ko = z, en = z } }
+    if ns.RefreshWorldMap then ns.RefreshWorldMap() end
+    if ns.RefreshMap then ns.RefreshMap() end
+    local sc = ns.GetSpiritShortcut(d)
+    local lbl = translationHelper((sc and sc.label) or d.name)
+    ns.Print((L.SPIRIT_SET or "%s pin saved: %.1f, %.1f"):format(lbl, coordX * 100, coordY * 100))
+    return true
+end
+
+function ns.ClearSpiritShortcut(d)
+    d = d or (unitState.viewed and unitState.viewed.spiritShortcut and unitState.viewed) or (ns.DungeonByKey and ns.DungeonByKey["barrow-deeps"])
+    if not (d and ns.db and type(ns.db.spiritShortcuts) == "table") then return false end
+    ns.db.spiritShortcuts[d.key] = nil
+    if ns.RefreshWorldMap then ns.RefreshWorldMap() end
+    if ns.RefreshMap then ns.RefreshMap() end
+    ns.Print(L.SPIRIT_CLEARED or "Spirit teleport pin reset to default.")
+    return true
 end
 
 local BossAreas = {}

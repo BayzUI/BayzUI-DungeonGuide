@@ -3895,8 +3895,7 @@ local function computeDoneSig(d)
     local pow2 = hotCache.pow2
     local lo, hi, extraN = 0, 0, 0
     if prog and ns._defaultIsRouteStepCompleted and fn == ns._defaultIsRouteStepCompleted then
-        if prog.key ~= d.key then return 0, 0, "" end
-        local done = prog.done
+        local done = ns.StepDoneTable(d)
         if not done then return 0, 0, "" end
         local lim1 = count < 26 and count or 26
         for i = 1, lim1 do

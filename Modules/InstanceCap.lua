@@ -2,7 +2,7 @@ local _, ns = ...
 
 local type, ipairs, tonumber, tostring, pcall, time = type, ipairs, tonumber, tostring, pcall, time
 local floor, max = math.floor, math.max
-local tremove, format = table.remove, string.format
+local tremove, sort, concat, format = table.remove, table.sort, table.concat, string.format
 
 local InstanceCap = ns.InstanceCap or {}
 ns.InstanceCap = InstanceCap
@@ -10,11 +10,13 @@ ns.InstanceCap = InstanceCap
 local WINDOW_SEC = 3600
 local MAX_PER_HOUR = 5
 local SAME_REENTRY_SEC = 1500
+local MAX_ENTRIES = 60
 local ACCENT = { 0.92, 0.51, 0.49 }
 
 local lastResetAt = 0
 local lastInsideKey = nil
 local lastInsideAt = 0
+local currentDungeon = nil
 local badgeFrame = nil
 local refreshTicker = nil
 local forceVisible = false
@@ -38,6 +40,12 @@ local function entriesTable()
     if type(db) ~= "table" then return nil end
     if type(db.instanceEntries) ~= "table" then db.instanceEntries = {} end
     return db.instanceEntries
+end
+
+local function dungeonKey(instID, name)
+    local id = tonumber(instID) or 0
+    if id > 0 then return "i" .. id end
+    return "n" .. tostring(name or "")
 end
 
 function InstanceCap.Prune(now)
@@ -69,7 +77,14 @@ function InstanceCap.RecordEntry(instName, instID, uid, now)
         return false
     end
 
-    local latest = list[#list]
+    local latest
+    local dungeon = dungeonKey(instID, instName)
+    for i = #list, 1, -1 do
+        if dungeonKey(list[i].instID, list[i].name) == dungeon then
+            latest = list[i]
+            break
+        end
+    end
     if latest and latest.ts and latest.ts >= lastResetAt then
         if uid and uid ~= "" and latest.uid == uid and latest.instID == instID then
             lastInsideKey, lastInsideAt = key, now
@@ -88,7 +103,7 @@ function InstanceCap.RecordEntry(instName, instID, uid, now)
         instID = instID,
         uid = uid,
     }
-    while #list > 20 do tremove(list, 1) end
+    while #list > MAX_ENTRIES do tremove(list, 1) end
     lastInsideKey, lastInsideAt = key, now
     InstanceCap.RefreshUI(now)
     return true
@@ -100,25 +115,56 @@ function InstanceCap.MarkReset(now)
     InstanceCap.RefreshUI(lastResetAt)
 end
 
-function InstanceCap.Summary(now)
+function InstanceCap.Groups(now)
     now = tonumber(now) or nowSec()
     local list = InstanceCap.Prune(now)
-    local used = #list
-    local nextFreeIn = 0
-    if used >= MAX_PER_HOUR then
-        local idx = used - MAX_PER_HOUR + 1
-        local blocking = list[idx]
-        if blocking and blocking.ts then
-            nextFreeIn = max(0, (blocking.ts + WINDOW_SEC) - now)
+    local groups, byKey = {}, {}
+    for i = 1, #list do
+        local e = list[i]
+        local key = dungeonKey(e.instID, e.name)
+        local g = byKey[key]
+        if not g then
+            g = { key = key, entries = {} }
+            byKey[key] = g
+            groups[#groups + 1] = g
         end
-    elseif used > 0 and list[1] and list[1].ts then
-        nextFreeIn = max(0, (list[1].ts + WINDOW_SEC) - now)
+        g.entries[#g.entries + 1] = e
+        g.name = e.name
+        g.last = i
+    end
+    for i = 1, #groups do
+        local g = groups[i]
+        g.used = #g.entries
+        g.cap = MAX_PER_HOUR
+        g.locked = g.used >= MAX_PER_HOUR
+        local blocking = g.entries[g.locked and (g.used - MAX_PER_HOUR + 1) or 1]
+        g.nextFreeIn = max(0, (blocking.ts + WINDOW_SEC) - now)
+    end
+    sort(groups, function(a, b)
+        if a.used ~= b.used then return a.used > b.used end
+        return a.last > b.last
+    end)
+    return groups, list
+end
+
+function InstanceCap.Summary(now)
+    local groups, list = InstanceCap.Groups(now)
+    local focus = groups[1]
+    if currentDungeon then
+        for i = 1, #groups do
+            if groups[i].key == currentDungeon then
+                focus = groups[i]
+                break
+            end
+        end
     end
     return {
-        used = used,
+        name = focus and focus.name or nil,
+        used = focus and focus.used or 0,
         cap = MAX_PER_HOUR,
-        locked = used >= MAX_PER_HOUR,
-        nextFreeIn = nextFreeIn,
+        locked = focus ~= nil and focus.locked,
+        nextFreeIn = focus and focus.nextFreeIn or 0,
+        groups = groups,
         entries = list,
     }
 end
@@ -180,19 +226,23 @@ local function showTooltip(owner)
     if not GameTooltip or not owner then return end
     local sum = InstanceCap.Summary()
     GameTooltip:SetOwner(owner, "ANCHOR_TOP")
-    GameTooltip:SetText(L("CAP_TOOLTIP_TITLE", "Hourly Instance Lockout (5 / hr)"), 0.98, 0.85, 0.55, 1, true)
+    GameTooltip:SetText(L("CAP_TOOLTIP_TITLE", "Hourly Entry Limit (5 per dungeon / 60 min)"), 0.98, 0.85, 0.55, 1, true)
     if sum.used == 0 then
         GameTooltip:AddLine(L("CAP_EMPTY", "No 5-player dungeon entries in the last 60 minutes."), 0.72, 0.78, 0.84, true)
     else
         local now = nowSec()
-        for i = #sum.entries, 1, -1 do
-            local e = sum.entries[i]
-            local rem = max(0, (e.ts + WINDOW_SEC) - now)
+        for i = 1, #sum.groups do
+            local g = sum.groups[i]
+            local times = {}
+            for j = 1, g.used do
+                times[j] = InstanceCap.FormatDuration((g.entries[j].ts + WINDOW_SEC) - now)
+            end
+            local r, gr, b = 0.92, 0.95, 0.98
+            if g.locked then r, gr, b = 1.0, 0.42, 0.38 end
             GameTooltip:AddDoubleLine(
-                format("%d. %s", i, tostring(e.name or "?")),
-                InstanceCap.FormatDuration(rem),
-                0.92, 0.95, 0.98,
-                rem <= 300 and 0.40 or 0.72, rem <= 300 and 0.90 or 0.80, rem <= 300 and 0.55 or 0.86
+                format("%s %d/%d", tostring(g.name or "?"), g.used, g.cap),
+                concat(times, " · "),
+                r, gr, b, 0.72, 0.80, 0.86
             )
         end
     end
@@ -336,10 +386,10 @@ function InstanceCap.RefreshUI(now)
 
     local txt
     if sum.locked then
-        txt = format(L("CAP_FULL_FMT", "Instances %d/%d · Next %s"), sum.used, sum.cap, InstanceCap.FormatDuration(sum.nextFreeIn))
+        txt = format(L("CAP_FULL_FMT", "%s %d/%d · Next %s"), tostring(sum.name or "?"), sum.used, sum.cap, InstanceCap.FormatDuration(sum.nextFreeIn))
         f.label:SetTextColor(1.0, 0.42, 0.38)
     elseif sum.used > 0 then
-        txt = format(L("CAP_BADGE_FMT", "Instances %d/%d · %s"), sum.used, sum.cap, InstanceCap.FormatDuration(sum.nextFreeIn))
+        txt = format(L("CAP_BADGE_FMT", "%s %d/%d · %s"), tostring(sum.name or "?"), sum.used, sum.cap, InstanceCap.FormatDuration(sum.nextFreeIn))
         if sum.used >= sum.cap - 1 then
             f.label:SetTextColor(1.0, 0.80, 0.36)
         else
@@ -366,6 +416,7 @@ local function checkCurrentZone()
     local ok, inInst, instType = pcall(IsInInstance)
     if not ok or not inInst or instType ~= "party" then
         lastInsideKey = nil
+        currentDungeon = nil
         InstanceCap.RefreshUI()
         return
     end
@@ -381,7 +432,8 @@ local function checkCurrentZone()
     if type(UnitGUID) == "function" and ns.InstanceUIDFromGUID then
         uid = ns.InstanceUIDFromGUID(UnitGUID("target")) or ns.InstanceUIDFromGUID(UnitGUID("mouseover"))
     end
-    InstanceCap.RecordEntry(instName, instID, uid)
+    currentDungeon = dungeonKey(instID, instName)
+    if not InstanceCap.RecordEntry(instName, instID, uid) then InstanceCap.RefreshUI() end
 end
 
 local ef = type(CreateFrame) == "function" and CreateFrame("Frame") or nil

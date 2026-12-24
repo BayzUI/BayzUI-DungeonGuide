@@ -7836,6 +7836,13 @@ function DungeonRouteWindow.plotNotes(d)
         if e.note then line = line .. "\n" .. translationHelper(e.note) end
         parts[#parts + 1] = line
     end
+    local spirit = ns.GetSpiritShortcut and ns.GetSpiritShortcut(d) or nil
+    if spirit then
+        local slabel = translationHelper(ns.EntranceName(d, spirit))
+        local sline = ("|cff7cd4ff%s|r %s (%.1f, %.1f)"):format(slabel, translationHelper(spirit.zone), spirit.x, spirit.y)
+        if spirit.note then sline = sline .. "\n" .. translationHelper(spirit.note) end
+        parts[#parts + 1] = sline
+    end
     DungeonRouteWindow.plotLoot(nil)
 
     local groups = d.trashGroups or {}
