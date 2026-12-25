@@ -28,6 +28,10 @@ end
 
 function ns.GetSpiritShortcut(d)
     if not d then return nil end
+    if C_GameRules and type(C_GameRules.IsHardcoreActive) == "function" then
+        local ok, hardcore = pcall(C_GameRules.IsHardcoreActive)
+        if ok and hardcore == true then return nil end
+    end
     local base = d.spiritShortcut
     local saved = ns.db and type(ns.db.spiritShortcuts) == "table" and ns.db.spiritShortcuts[d.key] or nil
     if saved and saved.map and saved.x and saved.y then

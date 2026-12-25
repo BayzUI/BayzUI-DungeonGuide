@@ -29,6 +29,17 @@ local function L(key, fallback)
     return fallback or key
 end
 
+-- Hardcore locks each dungeon for a day or more below level 60, so an hourly count would promise runs that do not exist.
+function InstanceCap.DailyLockout()
+    local rules = rawget(_G, "C_GameRules")
+    if type(rules) ~= "table" or type(rules.IsHardcoreActive) ~= "function" then return false end
+    local ok, active = pcall(rules.IsHardcoreActive)
+    if not ok or active ~= true then return false end
+    local okLevel, level = pcall(UnitLevel, "player")
+    level = okLevel and (ns.CoerceSafeNumber and ns.CoerceSafeNumber(level) or tonumber(level)) or 0
+    return level < 60
+end
+
 local function nowSec()
     local fn = InstanceCap._nowFn
     if type(fn) == "function" then return fn() end
@@ -365,12 +376,17 @@ function InstanceCap.ResetPosition()
 end
 
 function InstanceCap.ToggleBadge()
+    if InstanceCap.DailyLockout() then
+        if ns.Print then ns.Print(L("CAP_HARDCORE", "Hardcore below level 60: each dungeon locks for at least 24 hours, so the hourly counter is off.")) end
+        InstanceCap.RefreshUI()
+        return
+    end
     forceVisible = not forceVisible
     InstanceCap.RefreshUI()
 end
 
 function InstanceCap.RefreshUI(now)
-    if not isEnabled() then
+    if not isEnabled() or InstanceCap.DailyLockout() then
         if badgeFrame then badgeFrame:Hide() end
         InstanceCap.StopTicker()
         return

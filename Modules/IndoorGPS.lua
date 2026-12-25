@@ -1621,7 +1621,18 @@ state = {
 
 local driverFrame, eventFrame
 
+-- 1.60.2 (interface 16002) keeps C_Navigation and SuperTrackedFrame for the game's own code and
+-- blocks SetSuperTrackedMapPin in instances. pcall does not stop the blocked-action popup, so the
+-- engine must stay off there; PlayerTracker's other position sources keep working.
+local function navigationReserved()
+    if type(GetBuildInfo) ~= "function" then return false end
+    local ok, _, _, _, interface = pcall(GetBuildInfo)
+    interface = ok and tonumber(interface)
+    return interface ~= nil and interface >= 16002
+end
+
 local function apiAvailable()
+    if navigationReserved() then return false end
     if type(C_SuperTrack) ~= "table" or type(C_Navigation) ~= "table" then return false end
     if type(C_SuperTrack.SetSuperTrackedMapPin) ~= "function" then return false end
     if type(C_Navigation.GetDistance) ~= "function" and type(C_Navigation.GetFrame) ~= "function" then
@@ -1640,6 +1651,7 @@ local function isAnyMapVisible()
 end
 
 local function getSuperTrackFrame()
+    if navigationReserved() then return nil end
     local f = rawget(_G, "SuperTrackedFrame")
     if type(f) == "table" and type(f.SetAlpha) == "function" then return f end
     if C_Navigation and type(C_Navigation.GetFrame) == "function" then
@@ -4053,12 +4065,13 @@ function GPS.DiagString()
     if C_SuperTrack and type(C_SuperTrack.GetSuperTrackedMapPin) == "function" then
         pType, pId = safeTwoNums(C_SuperTrack.GetSuperTrackedMapPin)
     end
-    local navD = safeNum(C_Navigation and C_Navigation.GetDistance)
-    local vScr = safeBool(C_Navigation and C_Navigation.HasValidScreenPosition)
-    local clmp = safeBool(C_Navigation and C_Navigation.WasClampedToScreen)
+    local nav = not navigationReserved() and C_Navigation or nil
+    local navD = safeNum(nav and nav.GetDistance)
+    local vScr = safeBool(nav and nav.HasValidScreenPosition)
+    local clmp = safeBool(nav and nav.WasClampedToScreen)
     local nfOk, nf = false, nil
-    if C_Navigation and type(C_Navigation.GetFrame) == "function" then
-        nfOk, nf = pcall(C_Navigation.GetFrame)
+    if nav and type(nav.GetFrame) == "function" then
+        nfOk, nf = pcall(nav.GetFrame)
     end
     local ncx, ncy, nfSc = nil, nil, nil
     if nfOk and type(nf) == "table" and type(nf.GetCenter) == "function" then

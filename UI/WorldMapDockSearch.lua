@@ -68,7 +68,7 @@ local function showRowTooltip(self)
     end
     if L.WORLD_ROW_HINT then
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine(L.WORLD_ROW_HINT, 0.5, 0.8, 1)
+        GameTooltip:AddLine(L.WORLD_ROW_HINT, 0.5, 0.8, 1, true)
     end
     GameTooltip:Show()
 end
