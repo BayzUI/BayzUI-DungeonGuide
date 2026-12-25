@@ -292,9 +292,32 @@ function DungeonProgressTracker.commitLearnedNames()
     end
 end
 
+-- First install only: accounts that already have saved settings keep theirs (db.firstLayout marks the new ones).
+local FIRST_FRAMES = {
+    map = { "TOPLEFT", "TOPLEFT", 29, -4 }, hud = { "TOPLEFT", "TOPLEFT", 0, 0 },
+    fieldMap = { "TOPLEFT", "TOPLEFT", 450, -51 }, instanceCap = { "TOPLEFT", "TOPLEFT", 456, -2 },
+    arrow = { "TOP", "TOP", 179, -85 }, tacticBoard = { "TOP", "TOP", -386, -130 },
+}
+function ns.FirstLayout(db, only)
+    db.frames = type(db.frames) == "table" and db.frames or {}
+    for key, p in pairs(FIRST_FRAMES) do
+        if not only or only == key then db.frames[key] = { p[1], p[2], p[3], p[4] } end
+    end
+    if not only then db.scale = 1.3 end
+    if not only or only == "fieldMap" then db.fieldSize, db.fieldZoom = 244, 1.18 end
+end
+
+function ns.PlaceFirst(frame, key)
+    local p = ns.db and ns.db.frames and ns.db.frames[key]
+    if not frame or not p then return end
+    frame:ClearAllPoints()
+    frame:SetPoint(p[1], UIParent, p[2], p[3], p[4])
+end
+
 function ns.InitDB()
     if type(BayzUI_DungeonGuideDB) ~= "table" then
-        BayzUI_DungeonGuideDB = {}
+        BayzUI_DungeonGuideDB = { firstLayout = 1, combatFade = false, fieldMap = true }
+        ns.FirstLayout(BayzUI_DungeonGuideDB)
     end
     DungeonProgressTracker.commitDefaults(BayzUI_DungeonGuideDB, DEFAULTS)
 

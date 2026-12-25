@@ -650,6 +650,17 @@ local function ensureWindow()
                                     end
                                     if ns.RefreshFieldMap then ns.RefreshFieldMap() end
                                     if ns.InstanceCap and ns.InstanceCap.ResetPosition then ns.InstanceCap.ResetPosition() end
+                                    if ns.db.firstLayout then
+                                        ns.FirstLayout(ns.db)
+                                        local map = ns.GetMapFrame and ns.GetMapFrame()
+                                        if map then map:SetScale(ns.db.scale) end
+                                        ns.PlaceFirst(map, "map")
+                                        ns.PlaceFirst(_G.BayzUI_DungeonGuideHUD, "hud")
+                                        ns.PlaceFirst(_G.BayzUI_DungeonGuideArrow, "arrow")
+                                        ns.PlaceFirst(tacticBoard, "tacticBoard")
+                                        ns.PlaceFirst(_G.BayzUI_DungeonGuideFieldMap, "fieldMap")
+                                        if ns.RefreshFieldMap then ns.RefreshFieldMap() end
+                                    end
                                     if _G.BayzUIWorldMapDock then _G.BayzUIWorldMapDock:Layout() end
                                     if w then w:ResetPlace() end
                                     ns.Print(L.RESET_POS_DONE)

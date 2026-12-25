@@ -159,7 +159,7 @@ function ns.CreateIcon()
         if gpInit and gpInit.MarkLauncherCustom then gpInit.MarkLauncherCustom(actionBtn) end
         actionBtn:SetPoint(coordPos[1], UIParent, coordPos[2], coordPos[3], coordPos[4])
     elseif gpInit and gpInit.PlaceLauncherDefault then
-        gpInit.PlaceLauncherDefault(actionBtn)
+        gpInit.PlaceLauncherDefault(actionBtn, ns.db and ns.db.firstLayout)
     else
         actionBtn:SetPoint("RIGHT", UIParent, "RIGHT", -260, 120)
     end

@@ -1741,6 +1741,10 @@ function ns.ResetFieldMapPosition()
         field._lastNavValid, field._lastNavPath, field._lastNavTickAt = false, false, false
         field._camU, field._camV, field._camKey, field._camPage, field._camAt, field._camSettling = nil, nil, nil, nil, nil, nil
     end
+    if ns.db and ns.db.firstLayout then
+        ns.FirstLayout(ns.db, "fieldMap")
+        ns.PlaceFirst(field, "fieldMap")
+    end
 end
 
 function ns.RefreshFieldMap(fromTick)

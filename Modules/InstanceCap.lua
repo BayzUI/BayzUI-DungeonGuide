@@ -373,6 +373,10 @@ function InstanceCap.ResetPosition()
         badgeFrame:ClearAllPoints()
         badgeFrame:SetPoint("TOP", UIParent, "TOP", 0, -148)
     end
+    if ns.db and ns.db.firstLayout then
+        ns.FirstLayout(ns.db, "instanceCap")
+        ns.PlaceFirst(badgeFrame, "instanceCap")
+    end
 end
 
 function InstanceCap.ToggleBadge()
