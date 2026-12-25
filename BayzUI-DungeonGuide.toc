@@ -21,7 +21,7 @@
 ## Notes-zhTW: WoW Forever 地城路線疊加層：地圖、首領順序、自動勾選、入口箭頭。
 ## OptionalDeps: BayzUI-Data
 ## Author: BayzUI
-## Version: 1.0.5
+## Version: 1.0.6
 ## Category: BayzUI
 ## X-Donate: https://buymeacoffee.com/qqhrqqhr2
 ## IconTexture: Interface\AddOns\BayzUI-DungeonGuide\Media\icon

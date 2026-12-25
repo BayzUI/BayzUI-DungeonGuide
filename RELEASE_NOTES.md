@@ -1,11 +1,15 @@
-# v1.0.5
+# v1.0.6
 
 ### 한국어
-- 수정: 하드코어 서버의 60레벨 미만 캐릭터에게는 시간당 5회 입장 카운터를 표시하지 않습니다. 던전마다 24시간 이상 귀속되기 때문입니다.
-- 수정: 하드코어 서버에서는 지하굴의 유령 이동 핀을 숨기고, 검은무쇠 유물 퀘스트를 살아서 시작할 수 있다고 안내합니다.
-- 개선: 긴 안내 문구가 여러 줄로 나옵니다.
+- 변경: 처음 설치하면 던전 지도, 안내 표시, 화살표, 공략 창이 새 기본 위치와 크기로 시작합니다.
+- 변경: 처음 설치하면 야외 지도가 켜져 있고, 전투 중에 창이 흐려지지 않습니다.
+- 새로 설치한 경우, 위치 초기화를 누르면 이 새 기본 위치로 돌아갑니다.
+- 변경: 처음 설치하면 화면의 애드온 아이콘 줄이 새 기본 위치에서 시작합니다.
+- 이미 쓰고 계신 분의 위치와 설정은 바뀌지 않습니다.
 
 ### English
-- Fixed: the hourly 5-entry counter is hidden for Hardcore characters below level 60, where each dungeon locks for at least 24 hours.
-- Fixed: on Hardcore realms the Barrow Deeps ghost teleport pin is hidden. The Dark Iron Legacy note now says it can be started without dying on Hardcore.
-- Improved: long hints now wrap.
+- Changed: on a first install, the dungeon map, guide display, arrow and tactics window start at new default places and sizes.
+- Changed: on a first install, the field map is on and the windows do not fade in combat.
+- On a new install, resetting the position returns to this new default place.
+- Changed: on a first install, the row of addon icons starts at a new default place.
+- If you already use this addon, your places and settings stay as they are.
