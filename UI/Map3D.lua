@@ -300,6 +300,7 @@ local function questButton(i)
 end
 
 local function hidePlayerLoc3D()
+    if ns.RoomGuide then ns.RoomGuide.Hide("map3d") end
     if playerRing3D then playerRing3D:Hide() end
     if playerMark3D then playerMark3D:Hide() end
     last3DPx, last3DPy, last3DRot, last3DDiam, last3DClose = nil, nil, nil, nil, nil
@@ -344,7 +345,22 @@ local function drawPlayerLoc3D(d, v, fromTick)
     local shown = ns.state and ns.state.shownPage
     local regionOk = (not hasReg) or (est.r3reg and est.r3reg == shown) or (not est.r3reg and est.page == shown)
 
-    if regionOk then
+    local roomShown = false
+    if ns.RoomGuide then
+        roomShown = ns.RoomGuide.Paint("map3d", ink, "BORDER", est, function(run, _, _, x, y, z)
+            if hasReg and run.r3reg ~= shown and (run.r3reg or run.page ~= shown) then return nil end
+            return project3D(v, side, left, top, rx, ry, ux, uy, uz, x, y, z)
+        end, shown, left, top, side * 65536 + st.k * 256 + st.t)
+        if not fromTick or st.room ~= est.room then
+            st.room = est.room
+            ns.RoomGuide.Sync()
+        end
+    end
+
+    if roomShown then
+        if playerRing3D then playerRing3D:Hide() end
+        if playerMark3D then playerMark3D:Hide() end
+    elseif regionOk then
         local px, py = project3D(v, side, left, top, rx, ry, ux, uy, uz, est.x, est.y, est.z)
         if fromTick and ns.db and ns.db.followPlayer == true and not drag and w > 0 and h > 0 then
             local ex, ey = w * 0.5 - px, h * 0.5 - py
@@ -925,6 +941,7 @@ tryManualPin3D = function()
     if ns.PlayerLocation.SetManualPoint3D(d, cxp, cyp, function(px, py, pz)
         return project3D(v, side, left, top, rx, ry, ux, uy, uz, px, py, pz)
     end, regionKey) then
+        if ns.RoomGuide then ns.RoomGuide.SetPicking(false) end
         M.Draw()
         if ns.DungeonRouteWindow and ns.DungeonRouteWindow.syncFindMeSensorDot then
             ns.DungeonRouteWindow.syncFindMeSensorDot()
@@ -1059,6 +1076,7 @@ function M.Attach(canvasFrame, reset2D)
         local wantManual = prev and not prev.moved and (
             prev.button == "RightButton"
             or (prev.button == "LeftButton" and IsShiftKeyDown and IsShiftKeyDown())
+            or (ns.RoomGuide and ns.RoomGuide.WantsClick(prev.button))
         )
         if wantManual and tryManualPin3D() then
             return

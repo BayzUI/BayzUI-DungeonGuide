@@ -481,9 +481,10 @@ function DungeonRouteWindow.stepClick(d, index, button, fromList)
         or (ns.db and ns.db.showPlayerLoc ~= false and ns.db.indoorGps ~= false)
     if not fromList and button == "LeftButton" and d == unitState.current and not unitState.edit
         and locOn
-        and IsShiftKeyDown and IsShiftKeyDown()
+        and ((IsShiftKeyDown and IsShiftKeyDown()) or (ns.RoomGuide and ns.RoomGuide.WantsClick(button)))
         and ns.PlayerLocation and ns.PlayerLocation.SetManualStep then
         if ns.PlayerLocation.SetManualStep(d, index) then
+            if ns.RoomGuide then ns.RoomGuide.SetPicking(false) end
             ns.RefreshMap(true)
             return
         end
@@ -726,13 +727,14 @@ function DungeonRouteWindow.resolveCurrentPage(d)
     if here and ns.db and ns.db.autoFloor and not unitState.targetStep then
         local loc = ns.PlayerLocation
         local est = loc and loc.GetEstimate and loc.GetEstimate(d)
-        if est and est.active ~= false and est.page and est.page ~= "all" and (est.source == "gps3d" or est.free2d) then
-            local estPage = DungeonRouteWindow.resolvePageByKey(greenVal, est.page)
+        local trusted = loc and loc.TrustedPage and loc.TrustedPage(est)
+        if trusted then
+            local estPage = DungeonRouteWindow.resolvePageByKey(greenVal, trusted)
             if estPage then
                 local now = (type(GetTime) == "function" and GetTime()) or 0
-                if DungeonRouteWindow.pendingAutoFloorPage == est.page
+                if DungeonRouteWindow.pendingAutoFloorPage == trusted
                     and (now - (DungeonRouteWindow.pendingAutoFloorAt or 0)) < AUTO_FLOOR_DEBOUNCE
-                    and unitState.shownPage and unitState.shownPage ~= est.page then
+                    and unitState.shownPage and unitState.shownPage ~= trusted then
                     local curPage = DungeonRouteWindow.resolvePageByKey(greenVal, unitState.shownPage)
                     if curPage then return curPage end
                 end
@@ -6655,6 +6657,7 @@ end
 function DungeonRouteWindow.pathClick(button)
     local isManual = (button == "RightButton")
         or (button == "LeftButton" and IsShiftKeyDown and IsShiftKeyDown())
+        or (ns.RoomGuide and ns.RoomGuide.WantsClick(button))
     local d = unitState.viewed
     local locOn = (ns.IsPlayerLocEnabled and ns.IsPlayerLocEnabled())
         or (ns.db and ns.db.showPlayerLoc ~= false and ns.db.indoorGps ~= false)
@@ -6670,6 +6673,7 @@ function DungeonRouteWindow.pathClick(button)
             local mapU = (cx / s - left) / sc + view[1]
             local mapV = (top - cy / s) / sc + view[2]
             if ns.PlayerLocation.SetManualPoint(d, unitState.shownPage, mapU, mapV) then
+                if ns.RoomGuide then ns.RoomGuide.SetPicking(false) end
                 ns.RefreshMap(true)
                 return
             end
@@ -7108,7 +7112,18 @@ function DungeonRouteWindow.stylePartyLocDot(dot, anchor, ax, ay, peer, rotRad)
     dot:Show()
 end
 
+function DungeonRouteWindow.getMapCanvas() return canvasFrame end
+
+local room2D = {}
+-- Where a room point lands on the page that is shown now (nil on another floor).
+function DungeonRouteWindow.projectRoom2D(run, u, v)
+    local pu, pv = ns.PlayerLocation.ProjectToPage(room2D.d, room2D.pageKey, run.page, u, v)
+    if not (pu and pv) then return nil end
+    return (pu - view[1]) * room2D.sc, (pv - view[2]) * room2D.sc
+end
+
 function DungeonRouteWindow.hidePlayerLoc2D()
+    if ns.RoomGuide then ns.RoomGuide.Hide("map") end
     if playerRing2D then playerRing2D:Hide() end
     if playerMarker2D then playerMarker2D:Hide() end
     DungeonRouteWindow._loc2dAx = nil
@@ -7175,8 +7190,8 @@ function DungeonRouteWindow.plotPlayerLoc2D(d, page, sc, fromTick)
     if playerLocDriver2D then playerLocDriver2D:Show() end
 
     local curPageKey = (page and page.key) or unitState.shownPage
-    local validAutoEst = (est.source == "gps3d" or est.free2d == true)
-        and est.page and est.page ~= "all"
+    local trustedPage = loc.TrustedPage and loc.TrustedPage(est)
+    local validAutoEst = trustedPage ~= nil and trustedPage == est.page
     local canAutoFloor = validAutoEst and ns.db and ns.db.autoFloor and not unitState.pageManual and not unitState.targetStep
     local canFollowFloor = est.page and est.page ~= "all"
         and ns.db and ns.db.followPlayer == true and not (canvasFrame and canvasFrame.pan)
@@ -7251,7 +7266,17 @@ function DungeonRouteWindow.plotPlayerLoc2D(d, page, sc, fromTick)
             end
         end
     end
-    if pu and pv and pu >= view[1] and pu <= view[1] + view[3] and pv >= view[2] and pv <= view[2] + view[4] then
+    local roomShown = false
+    if ns.RoomGuide then
+        room2D.d, room2D.pageKey, room2D.sc = d, page.key, sc
+        roomShown = ns.RoomGuide.Paint("map", overlay, "BACKGROUND", est, DungeonRouteWindow.projectRoom2D,
+            page.key, view[1], view[2], view[3] * 4096 + sc)
+        if not fromTick or DungeonRouteWindow._room2D ~= est.room then
+            DungeonRouteWindow._room2D = est.room
+            ns.RoomGuide.Sync()
+        end
+    end
+    if not roomShown and pu and pv and pu >= view[1] and pu <= view[1] + view[3] and pv >= view[2] and pv <= view[2] + view[4] then
         local ax, ay = (pu - view[1]) * sc, -(pv - view[2]) * sc
         local pageScale = 1
         if page.key == "all" and d.bliz and d.bliz.all and d.bliz.all.offsets then
@@ -8021,6 +8046,7 @@ function ns.RefreshMap(mapOnly)
             roomBadge:Hide()
         end
     end
+    if ns.RoomGuide then ns.RoomGuide.Sync() end
     if floorModeBtn then
         local allKey = DungeonRouteWindow.allKey(d)
         local is3DNoRegions = is3D and not (ns.Map3D and ns.Map3D.HasRegions and ns.Map3D.HasRegions(d))

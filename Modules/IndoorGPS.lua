@@ -5,7 +5,7 @@
 --   projection (cameraFov + aspect), range trilateration, movement-vector
 --   dead-reckoning, and CASC floor-height snapping with safe coexistence.
 --===========================================================================
-local _, ns = ...
+local ADDON_NAME, ns = ...
 
 local abs, sqrt, sin, cos, tan, rad, atan2 = math.abs, math.sqrt, math.sin, math.cos, math.tan, math.rad, math.atan2
 local floor, min, max, huge, log = math.floor, math.min, math.max, math.huge, math.log
@@ -27,6 +27,7 @@ local JUMP_CONFIRM_YD = 42.0
 local MAX_REJECT_FAILS = 3
 local PROBE_TIMEOUT_TICKS = 14
 local API_RETRY_SEC = 10.0
+local API_QUIET_RETRY_SEC = 60.0
 local ARM_GRACE_SEC = 0.18
 
 local SUPER_TYPE_NONE = (Enum and Enum.SuperTrackingType and Enum.SuperTrackingType.None) or 0
@@ -1621,14 +1622,18 @@ state = {
 
 local driverFrame, eventFrame
 
--- 1.60.2 (interface 16002) keeps C_Navigation and SuperTrackedFrame for the game's own code and
--- blocks SetSuperTrackedMapPin in instances. pcall does not stop the blocked-action popup, so the
--- engine must stay off there; PlayerTracker's other position sources keep working.
+-- Whether GPS works is decided by what the game really answers, not by its version. pcall does not stop
+-- the popup of a blocked call, so a game build that once blocked our navigation call is remembered and
+-- not asked again; the next build gets a new try.
+local function buildName()
+    if type(GetBuildInfo) ~= "function" then return nil end
+    local ok, version, build = pcall(GetBuildInfo)
+    return ok and version and (tostring(version) .. "." .. tostring(build)) or nil
+end
+
 local function navigationReserved()
-    if type(GetBuildInfo) ~= "function" then return false end
-    local ok, _, _, _, interface = pcall(GetBuildInfo)
-    interface = ok and tonumber(interface)
-    return interface ~= nil and interface >= 16002
+    local blocked = ns.db and ns.db.gpsBlockedBuild
+    return blocked ~= nil and blocked == buildName()
 end
 
 local function apiAvailable()
@@ -1673,10 +1678,13 @@ local function markApiBlocked(now, reason)
     state.apiBlocked = true
     state.apiBlockReason = reason or "api_blocked"
     state.apiBlockCount = (state.apiBlockCount or 0) + 1
+    -- The game shows a popup for a blocked call: never try that a second time.
+    if reason == "action_blocked" then state.apiBlockCount = 2 end
     if state.apiBlockCount >= 2 then
-        -- 2nd consecutive block in same instance: stop retrying until zone change / reload / manual resume (0 flicker!)
+        -- 2nd consecutive block: from now on the map counts as without GPS. A blocked call is not tried again
+        -- here; missing values are looked for quietly once a minute, so GPS comes back by itself.
         state.apiBlockedPermanent = true
-        state.apiRetryAt = huge
+        state.apiRetryAt = reason == "action_blocked" and huge or (now or safeNow()) + API_QUIET_RETRY_SEC
     else
         state.apiRetryAt = (now or safeNow()) + API_RETRY_SEC
     end
@@ -2422,6 +2430,7 @@ local function sampleArmedNode(now)
     state.secretReadCount = 0
     state.pinIgnoredCount = 0
     state.apiBlockCount = 0
+    state.apiBlockedPermanent = false
 
     -- Stale duplicate frame guard (when C_Navigation didn't refresh yet between ticks)
     if state.lastReadNodeId ~= node.id and state.staleSkips < 2 then
@@ -3734,7 +3743,7 @@ function GPS.SyncActive()
     local probing = (state.wingProbe ~= nil) and (d == nil)
     local targetKey = d and d.key or (probing and state.wingProbe.primaryKey or nil)
     local supported = targetKey and ns.FloorHeights and ns.FloorHeights.Has(targetKey)
-    if state.apiBlocked and not state.apiBlockedPermanent and (state.apiRetryAt or 0) > 0 and safeNow() >= state.apiRetryAt then
+    if state.apiBlocked and (state.apiRetryAt or 0) > 0 and safeNow() >= state.apiRetryAt then
         state.apiBlocked = false
         state.apiRetryAt = 0
         state.probeTicks = 0
@@ -4032,9 +4041,10 @@ function GPS.GetStatus()
     statusOut.fixAge = fixAge
     statusOut.yielded = state.yielded
     statusOut.yieldReason = state.yieldReason
-    statusOut.apiBlocked = state.apiBlocked
-    statusOut.apiBlockedPermanent = state.apiBlockedPermanent == true
-    statusOut.apiBlockReason = state.apiBlockReason
+    local missing = not apiAvailable()
+    statusOut.apiBlocked = state.apiBlocked or state.apiBlockedPermanent == true or missing
+    statusOut.apiBlockedPermanent = state.apiBlockedPermanent == true or missing
+    statusOut.apiBlockReason = missing and "no_api" or state.apiBlockReason
     statusOut.combatProtected = state.combatSuperTrackBlocked == true
     statusOut.kfStdXY = sqrt(max(0, state.kfVarXY or 0))
     statusOut.sigmaXY = state.lastSigmaXY
@@ -4121,11 +4131,15 @@ end
 function GPS._HandleEvent(event, arg1, arg2)
     if event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
         local fnName = (type(arg2) == "string" and isReadable(arg2)) and arg2 or ((type(arg1) == "string" and isReadable(arg1)) and arg1 or "")
-        if fnName:find("SuperTrack", 1, true) or fnName:find("Navigation", 1, true) then
+        -- The game often names only the addon and calls the function "UNKNOWN()".
+        local ours = state.active and type(arg1) == "string" and isReadable(arg1) and arg1 == ADDON_NAME
+            and fnName:find("UNKNOWN", 1, true) ~= nil
+        if ours or fnName:find("SuperTrack", 1, true) or fnName:find("Navigation", 1, true) then
             if isCombatLocked() then
                 state.combatSuperTrackBlocked = true
             elseif state.active then
-                markApiBlocked(safeNow(), "action_blocked")
+                markApiBlocked(safeNow(), "action_blocked") -- puts the player's own marker back first
+                if not ours and ns.db then ns.db.gpsBlockedBuild = buildName() end
             end
         end
         return

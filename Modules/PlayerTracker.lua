@@ -734,6 +734,98 @@ local function firstUnkilledBossLeg(d, anchors)
     return n + 1
 end
 
+-- The place to light up while the exact spot is unknown: the room whose name the
+-- game shows, or the stretch between the last beaten boss and the next one.
+local ROOM_MAX_SHARE = 0.60
+local KNOWN_SPOT_YD = 15
+local GPS_GAP_SEC = 10
+local roomCache = {}
+
+local function roomRun(lg, startYd, endYd)
+    local out, pts = {}, lg.pts
+    local function add(yd)
+        local u, v, _, _, x, y, z = evalLegPose(lg, yd)
+        local n = #out
+        out[n + 1], out[n + 2], out[n + 3], out[n + 4], out[n + 5] = u, v, x, y, z
+    end
+    add(startYd)
+    for j = 1, #pts, 6 do
+        if pts[j] > startYd + 0.5 and pts[j] < endYd - 0.5 then add(pts[j]) end
+    end
+    add(endYd)
+    return { page = lg.page, r3reg = lg.r3reg, pts = out }
+end
+
+local function buildRoom(anchors, segs, kind, label)
+    local room, share = { kind = kind, label = label, runs = {} }, 0
+    for i = 1, #segs do
+        local s = segs[i]
+        local lg = anchors.legs[s.leg]
+        if lg and lg.pts and #lg.pts >= 12 then
+            room.runs[#room.runs + 1] = roomRun(lg, s.startYd, s.endYd)
+            share = share + (s.endYd - s.startYd)
+            if room.page == nil then room.page = lg.page elseif room.page ~= lg.page then room.page = false end
+        end
+    end
+    if #room.runs == 0 then return nil end
+    room.page = room.page or nil
+    room.share = share / math_max(1, anchors.totalYd or 1)
+    return room
+end
+
+local function resolveRoom(d, anchors)
+    local area = ns.state and ns.state.area or nil
+    local label = ns.state and ns.state.areaRaw or area
+    local legs = anchors.legs
+    local last = math_min(#legs, firstUnkilledBossLeg(d, anchors))
+    if roomCache.dungeon == d and roomCache.area == area and roomCache.label == label and roomCache.last == last then
+        return roomCache.room
+    end
+    local room
+    local zone = area and anchors.subzones and anchors.subzones[area]
+    local segs = zone and anchors.zones and anchors.zones[zone]
+    if segs then
+        room = buildRoom(anchors, segs, "room", label)
+        -- A name that covers most of the dungeon says nothing about where you are.
+        if room and room.share > ROOM_MAX_SHARE then room = nil end
+    end
+    if not room then
+        local first = last
+        while first > 1 do
+            local to = legs[first - 1].to
+            local index = to and d.stepIndexById and d.stepIndexById[to]
+            local step = index and d.steps[index]
+            if to ~= legs[last].to and step and step.kind == "boss" and not step.optional then break end
+            first = first - 1
+        end
+        local list = {}
+        for i = first, last do list[#list + 1] = { leg = i, startYd = 0, endYd = legs[i].lenYd or 0 } end
+        room = buildRoom(anchors, list, "section", nil)
+    end
+    roomCache.dungeon, roomCache.area, roomCache.label, roomCache.last, roomCache.room = d, area, label, last, room
+    return room
+end
+
+-- Without GPS only the player's own "I'm here" is a spot, and only until they walk on. Counting steps
+-- cannot tell which way they turned, so it never draws an arrow. A short GPS gap is bridged.
+local function gpsBlocked()
+    local st = ns.IndoorGPS and ns.IndoorGPS.GetStatus and ns.IndoorGPS.GetStatus()
+    return not st or st.apiBlocked == true
+end
+
+local pin = { yd = 0 }
+local function knowsSpot(now)
+    if state.lastAnchorSource == "manual" then
+        -- The step counter rests in a fight, so the yards since the click are counted here.
+        if pin.at ~= state.lastSnapAt then pin.at, pin.yd, pin.seen = state.lastSnapAt, 0, now end
+        pin.yd = pin.yd + (readFreeMotion() or 0) * math_max(0, math_min(1, now - pin.seen))
+        pin.seen = now
+        return math_max(pin.yd, state.odometerYd or 0) <= KNOWN_SPOT_YD
+    end
+    return state.freeActive == true and state.confidence >= 0.65
+        and lastGpsHold.key == state.key and now - (lastGpsHold.at or 0) <= GPS_GAP_SEC and not gpsBlocked()
+end
+
 local function isAnchoredPastBoss(unkilledLeg)
     if not unkilledLeg or state.leg <= unkilledLeg then return false end
     if state.source == "odometer" then return false end
@@ -1052,6 +1144,8 @@ local function maybeBroadcast(now, force, gpsEst)
     end
     local ch = resolveGroupChannel()
     if not ch then return end
+    -- A room is no spot to tell the group.
+    if not gpsEst and not state.dead and not knowsSpot(now) then return end
     if not gpsEst and (state.freeActive or flagsChanged or flags ~= 0) then
         gpsEst = buildBroadcastEst(flagsChanged or flags ~= 0)
     end
@@ -2893,6 +2987,18 @@ function Location.Step(now)
     return moved
 end
 
+-- The floor the map may switch to by itself, or nil when it is only a guess.
+function Location.TrustedPage(est)
+    if not est or est.active == false then return nil end
+    local page
+    if est.roomOnly then
+        page = est.room and est.room.kind ~= "section" and est.room.page or nil
+    elseif est.source == "gps3d" or est.free2d then
+        page = est.page
+    end
+    return page ~= "all" and page or nil
+end
+
 function Location.GetEstimate(d, now)
     if not Location.enabled(d) then
         evalOut.active = false
@@ -2969,6 +3075,7 @@ function Location.GetEstimate(d, now)
         evalOut.bridged = nil
         evalOut.free2d = true
         evalOut.liveFacing = true
+        evalOut.roomOnly, evalOut.room = nil, nil
         evalOut.close = true
 
         lastGpsHold.active = true
@@ -2996,7 +3103,7 @@ function Location.GetEstimate(d, now)
         local yielded = gpsSt and gpsSt.yielded == true
         local elapsed = lastGpsHold.active and lastGpsHold.key == d.key and (now - (lastGpsHold.at or 0)) or 999
         if not state.dead and now >= (state.manualLockUntil or 0) and not yielded
-            and elapsed >= 0 and elapsed <= GPS_DROPOUT_BRIDGE_SEC then
+            and elapsed >= 0 and elapsed <= GPS_DROPOUT_BRIDGE_SEC and not (gpsSt and gpsSt.apiBlocked) then
             local stepDt = math_max(0, math_min(0.25, now - (lastGpsHold.lastInt or now)))
             lastGpsHold.lastInt = now
             if stepDt > 0 then
@@ -3066,6 +3173,7 @@ function Location.GetEstimate(d, now)
             evalOut.bridged = true
             evalOut.free2d = true
             evalOut.liveFacing = true
+            evalOut.roomOnly, evalOut.room = nil, nil
             evalOut.close = true
             return applyDisplaySmoothing(evalOut, now)
         end
@@ -3146,6 +3254,8 @@ function Location.GetEstimate(d, now)
     evalOut.free2d = isFree
     evalOut.liveFacing = hasLiveFacing
     evalOut.close = state.confidence >= 0.65
+    evalOut.room = not knowsSpot(now) and resolveRoom(d, anchors) or nil
+    evalOut.roomOnly = evalOut.room ~= nil or nil
     return applyDisplaySmoothing(evalOut, now)
 end
 
@@ -4022,7 +4132,16 @@ function Location.GetBossNavInfo(d, targetStepOrId)
     local loc = ns.locale or ""
     if d == (ns.state and ns.state.current) then
         local nav = Location.GetNavPath(d, targetStepOrId)
-        if nav and nav.summary then return nav, nav.summary end
+        if nav and nav.summary then
+            if evalOut.roomOnly then
+                -- No exact yards from a spot that is not exact.
+                local soft = {}
+                for k, v in pairs(nav.summary) do soft[k] = v end
+                soft.arrived, soft.distYd, soft.estSec = nil, nil, nil
+                return nav, soft
+            end
+            return nav, nav.summary
+        end
         if Location.enabled(d) and navCache.valid and navCache.key == d.key and navCache.locale == loc and navCache.summary then
             local tid = resolveTargetId(d, targetStepOrId)
             if tid and navCache.targetId == tid then

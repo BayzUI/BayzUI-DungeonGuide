@@ -926,14 +926,25 @@ local function fitFieldPill(fs, maxW, wrap)
     end
 end
 
-local function anchorFieldAltHint(f)
-    if not f.altHint then return end
-    f.altHint:ClearAllPoints()
+local function anchorFieldHint(f, hint)
+    hint:ClearAllPoints()
     if f.objective and f.objective:IsShown() then
-        f.altHint:SetPoint("TOP", f.objective, "BOTTOM", 0, -4)
+        hint:SetPoint("TOP", f.objective, "BOTTOM", 0, -4)
     else
-        f.altHint:SetPoint("TOP", f, "BOTTOM", 0, -4)
+        hint:SetPoint("TOP", f, "BOTTOM", 0, -4)
     end
+end
+
+-- The line under the overlay: how to move and zoom it, and the player's own key that hides it.
+function ns.GetFieldKeyHint()
+    local key = ns.db and ns.NormalizeFieldMapKey and ns.NormalizeFieldMapKey(ns.db.fieldMapKey) or ""
+    if key == "" and type(GetBindingKey) == "function" then
+        key = ns.CoerceSafeString(ns.UnwrapSafeValue(GetBindingKey, "BAYZUIDUNGEONGUIDE_FIELD_MAP")) or ""
+    end
+    if key ~= "" and type(GetBindingText) == "function" then
+        key = ns.CoerceSafeString(ns.UnwrapSafeValue(GetBindingText, key)) or key
+    end
+    return L.FIELD_KEYS:format(key ~= "" and key or "/bzdg overlay")
 end
 
 local function isFieldCombatNow(combatOverride)
@@ -1025,9 +1036,21 @@ local function syncFieldEditMode(f)
         local fw = (f.GetWidth and f:GetWidth()) or (ns.db and ns.db.fieldSize) or 240
         f.altHint:SetText(L.FIELD_ALT_HINT or "")
         fitFieldPill(f.altHint, math.max(180, fw + 44), true)
-        anchorFieldAltHint(f)
+        anchorFieldHint(f, f.altHint)
         f.altHint:SetShown(edit)
         if f.altHintBg then f.altHintBg:SetShown(edit) end
+        local keyHint = rawget(f, "keyHint")
+        if type(keyHint) == "table" then
+            local text = ns.GetFieldKeyHint()
+            if f._lastKeyHint ~= text or f._lastKeyHintW ~= fw then
+                f._lastKeyHint, f._lastKeyHintW = text, fw
+                keyHint:SetText(text)
+                fitFieldPill(keyHint, math.max(200, fw + 20), false)
+            end
+            anchorFieldHint(f, keyHint)
+            keyHint:SetShown(not edit)
+            f.keyHintBg:SetShown(not edit)
+        end
     end
     if not edit then
         if f.moving then
@@ -1063,7 +1086,7 @@ local function createField()
     field = f
     f:SetFrameStrata("LOW")
     f:SetClampedToScreen(true)
-    if f.SetClampRectInsets then f:SetClampRectInsets(-12, 12, 22, -36) end
+    if f.SetClampRectInsets then f:SetClampRectInsets(-12, 12, 22, -52) end
     local pos = ns.db and ns.db.frames and ns.db.frames.fieldMap
     if pos then
         f:SetPoint(pos[1], UIParent, pos[2], pos[3], pos[4])
@@ -1214,6 +1237,19 @@ local function createField()
     f.altHintBg:SetPoint("BOTTOMRIGHT", f.altHint, "BOTTOMRIGHT", 5, -2)
     f.altHint:Hide()
     f.altHintBg:Hide()
+
+    f.keyHintBg = hudLayer:CreateTexture(nil, "BACKGROUND")
+    f.keyHintBg:SetColorTexture(0.02, 0.04, 0.07, 0.72)
+    f.keyHint = hudLayer:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    f.keyHint:SetPoint("TOP", f, "BOTTOM", 0, -4)
+    f.keyHint:SetJustifyH("CENTER")
+    if f.keyHint.SetWordWrap then f.keyHint:SetWordWrap(false) end
+    f.keyHint:SetTextColor(0.78, 0.84, 0.90)
+    outlineFont(f.keyHint, -1)
+    f.keyHintBg:SetPoint("TOPLEFT", f.keyHint, "TOPLEFT", -5, 2)
+    f.keyHintBg:SetPoint("BOTTOMRIGHT", f.keyHint, "BOTTOMRIGHT", 5, -2)
+    f.keyHint:Hide()
+    f.keyHintBg:Hide()
 
     f.zoomBadgeBg = hudLayer:CreateTexture(nil, "BACKGROUND")
     f.zoomBadgeBg:SetColorTexture(0.02, 0.04, 0.07, 0.78)
@@ -1402,11 +1438,12 @@ local function createField()
             if est and est.active then
                 local lu, lv = est.u or 0, est.v or 0
                 local du, dv = est.dirU or 0, est.dirV or -1
-                local moved = (self._lastPage ~= est.page) or (self._lastLeg ~= est.leg)
+                local moved = (self._lastRoom ~= est.room) or (self._lastPage ~= est.page) or (self._lastLeg ~= est.leg)
                     or (not self._lastU)
                     or ((lu - self._lastU) ^ 2 + (lv - self._lastV) ^ 2) >= 0.64
                     or ((du - (self._lastDU or 0)) ^ 2 + (dv - (self._lastDV or -1)) ^ 2) >= 0.0016
                 if moved or self._camSettling then
+                    self._lastRoom = est.room
                     self._lastPage, self._lastLeg = est.page, est.leg
                     self._lastU, self._lastV = lu, lv
                     self._lastDU, self._lastDV = du, dv
@@ -2351,7 +2388,15 @@ function ns.RefreshFieldMap(fromTick)
     for i = pn + 1, #f.partyDots do f.partyDots[i]:Hide() end
 
     -- 8. Player position arrow + uncertainty ring
-    if est and playerU and playerV and onFieldMapXY(playerU, playerV, v) then
+    local roomShown = false
+    if ns.RoomGuide then
+        roomShown = ns.RoomGuide.Paint("field", f.ink, "BACKGROUND", est, function(run, ru, rv)
+            local pu, pv = loc.ProjectToPage(d, page.key, run.page, ru, rv)
+            if not (pu and pv) then return nil end
+            return (pu - v[1]) * scale, (pv - v[2]) * scale
+        end, page.key, v[1], v[2], v[3] * 4096 + scale)
+    end
+    if not roomShown and est and playerU and playerV and onFieldMapXY(playerU, playerV, v) then
         local ax, ay = (playerU - v[1]) * scale, -(playerV - v[2]) * scale
         local pageScale = 1
         if page.key == "all" and d.bliz and d.bliz.all and d.bliz.all.offsets then
@@ -2429,6 +2474,7 @@ function ns.RefreshFieldMap(fromTick)
     if not needObjUpdate and ((type(lastObjAt) ~= "number") or (now - lastObjAt >= 0.25) or (now < lastObjAt)) then
         if rawget(f, "_lastObjValid") ~= true
             or f._lastObjPage ~= estObjPage
+            or f._lastObjRoom ~= (est and est.room or false)
             or f._lastObjNavYd ~= sigNavYd then
             needObjUpdate = true
         elseif estObjU == false then
@@ -2447,6 +2493,7 @@ function ns.RefreshFieldMap(fromTick)
     if needObjUpdate then
         f._lastObjAt = now
         f._lastObjPage = estObjPage
+        f._lastObjRoom = est and est.room or false
         f._lastObjU = estObjU
         f._lastObjV = estObjV
         f._lastObjNavYd = sigNavYd
@@ -2483,6 +2530,8 @@ function ns.RefreshFieldMap(fromTick)
                 local floor = W.resolvePageByKey(geo, tKey)
                 if floor then objective = objective .. " [" .. ns.GetLocalizedText(floor.name or floor.key) .. "]" end
             end
+            local roomText = ns.RoomGuide and ns.RoomGuide.RoomText(est)
+            if roomText then objective = "|cffffdc66" .. roomText .. "|r\n" .. objective end
             local objMaxW = math.max(maxPillW, 240)
             if f._lastObjective ~= objective or f._lastObjW ~= objMaxW or not f.objective:IsShown() then
                 f._lastObjective, f._lastObjW = objective, objMaxW

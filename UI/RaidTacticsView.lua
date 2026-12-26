@@ -61,7 +61,7 @@ local ROLE_ACCENTS = {
 }
 
 local board
-local state = { key = nil, stepId = nil, phaseIdx = 1, lastShareAt = 0, animPlaying = true, animPhase = 0 }
+local state = { key = nil, stepId = nil, phaseIdx = 1, lastShareAt = 0, animPlaying = true, animPhase = 0, scene = false, sceneTime = 0, scenePlaying = true }
 local cardPhaseIdx = {}
 
 local function tText(v)
@@ -386,6 +386,16 @@ local function acquireAnimDot(canvas, pool)
     return d
 end
 
+-- The moving tactic of the boss on the board while its tab is open.
+local function activeScene()
+    return state.scene and ns.TacticScene and ns.TacticScene.Get(state.key, state.stepId) or nil
+end
+
+local function isPlaying()
+    if activeScene() then return state.scenePlaying end
+    return state.animPlaying
+end
+
 local function hideAnimDots(canvas)
     local pool = canvas and rawget(canvas, "_rtPool")
     if type(pool) ~= "table" or type(pool.animDots) ~= "table" then return end
@@ -393,8 +403,40 @@ local function hideAnimDots(canvas)
     pool.nAnimDots = 0
 end
 
+-- The words beside the stage change only when a new chapter begins.
+local function fillSceneText(scene, index)
+    local chapter = scene.chapters[index]
+    state.sceneChapter = index
+    board.summary:SetText("|cffffd866" .. ns.TacticScene.Text(chapter.title) .. "|r\n" .. ns.TacticScene.Text(chapter.text))
+    RTV.LayoutRoles({
+        tank = ns.TacticScene.Text(chapter.tank), healer = ns.TacticScene.Text(chapter.healer), dps = ns.TacticScene.Text(chapter.dps),
+    })
+end
+
+function RTV.StepScene(dt)
+    local scene = board and activeScene()
+    if not scene or board.timeline.scene ~= scene then return 0 end -- the board is not filled yet
+    if state.scenePlaying then
+        state.sceneTime = math.min(scene.dur, state.sceneTime + (dt or 0))
+        if state.sceneTime >= scene.dur then RTV.SetAnimPlaying(false) end
+    end
+    local index = ns.TacticScene.ChapterAt(scene, state.sceneTime)
+    if index ~= state.sceneChapter then fillSceneText(scene, index) end
+    board.timeline:SetTime(state.sceneTime)
+    return ns.TacticScene.Render(board.canvas, scene, state.sceneTime)
+end
+
+function RTV.SeekScene(t)
+    state.sceneTime = t
+    RTV.SetAnimPlaying(true)
+end
+
 function RTV.StepAnimation(dt)
     if not (board and board.canvas) then return 0 end
+    if activeScene() then
+        hideAnimDots(board.canvas)
+        return RTV.StepScene(dt)
+    end
     local pool = rawget(board.canvas, "_rtPool")
     local diagram = type(pool) == "table" and pool.lastDiagram or nil
     if not diagram then
@@ -482,14 +524,27 @@ function RTV.StepAnimation(dt)
     return pool.nAnimDots
 end
 
-function RTV.SetAnimPlaying(playing)
-    state.animPlaying = playing and true or false
+local function paintAnimButton()
     if board and board.animBtn then
-        board.animBtn:SetText(state.animPlaying and (L.TACTIC_ANIM_PAUSE or "⏸ Pause") or (L.TACTIC_ANIM_PLAY or "▶ Play"))
+        board.animBtn:SetText(isPlaying() and (L.TACTIC_ANIM_PAUSE or "⏸ Pause") or (L.TACTIC_ANIM_PLAY or "▶ Play"))
     end
     if board and board.animDriver then
-        board.animDriver:SetShown(state.animPlaying and board:IsShown())
+        board.animDriver:SetShown(isPlaying() and board:IsShown())
     end
+end
+
+function RTV.SetAnimPlaying(playing)
+    playing = playing and true or false
+    local scene = activeScene()
+    if scene then
+        if playing and state.sceneTime >= scene.dur then state.sceneTime = 0 end
+        state.scenePlaying = playing
+        paintAnimButton()
+        if playing then RTV.StepScene(0) end
+        return
+    end
+    state.animPlaying = playing
+    paintAnimButton()
     if state.animPlaying then
         RTV.StepAnimation(0)
     elseif board and board.canvas then
@@ -498,7 +553,7 @@ function RTV.SetAnimPlaying(playing)
 end
 
 function RTV.ToggleAnimation()
-    RTV.SetAnimPlaying(not state.animPlaying)
+    RTV.SetAnimPlaying(not isPlaying())
 end
 
 local function raidBossSteps(d)
@@ -517,8 +572,11 @@ function RTV.SharePhase(dungeonKey, stepId, phaseIdx)
     if not (phases and #phases > 0) then return false end
     local idx = math.max(1, math.min(#phases, phaseIdx or 1))
     local ph = phases[idx]
-    local msg = tText(ph.callout)
-    if msg == "" then return false end
+    return RTV.ShareText(tText(ph.callout))
+end
+
+function RTV.ShareText(msg)
+    if not msg or msg == "" then return false end
     if #msg > SHARE_MAX_BYTES then
         msg = utf8TruncateBytes(msg, SHARE_MAX_BYTES - 3) .. "..."
     end
@@ -614,6 +672,7 @@ local function buildBoard()
     for i = 1, 4 do
         local tb = mkBtn(f, "P" .. i, 136, nil, function()
             state.phaseIdx = i
+            state.scene = false
             RTV.RefreshBoard()
         end)
         tb:SetHeight(22)
@@ -626,6 +685,16 @@ local function buildBoard()
         f.phaseTabs[i] = tb
     end
 
+    f.sceneTab = mkBtn(f, L.TACTIC_SCENE_TAB or "Moving tactic", 136, function()
+        return L.TACTIC_SCENE_TIP or "Watch where tanks, healers and damage dealers stand and move."
+    end, function()
+        state.scene, state.sceneTime, state.scenePlaying = true, 0, true
+        RTV.RefreshBoard()
+    end)
+    f.sceneTab:SetHeight(22)
+    f.sceneTab:SetPoint("TOPLEFT", PAD, -38)
+    f.sceneTab:Hide()
+
     -- Left vector tactical arena canvas
     local cFrame = CreateFrame("Frame", nil, f, "BackdropTemplate")
     cFrame:SetSize(CANVAS_SZ, CANVAS_SZ)
@@ -633,11 +702,13 @@ local function buildBoard()
     if W and W.resolveDarkBackdrop then W.resolveDarkBackdrop(cFrame, 0.96) end
     f.canvas = cFrame
 
+    f.compass = {}
     local compass = { { "N", "TOP", 0, -3 }, { "S", "BOTTOM", 0, 3 }, { "W", "LEFT", 4, 0 }, { "E", "RIGHT", -4, 0 } }
     for _, cp in ipairs(compass) do
         local fs = cFrame:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
         fs:SetPoint(cp[2], cFrame, cp[2], cp[3], cp[4])
         fs:SetText(cp[1])
+        f.compass[#f.compass + 1] = fs
     end
 
     f.legend = f:CreateFontString(nil, "ARTWORK", "GameFontDisableSmall")
@@ -682,6 +753,12 @@ local function buildBoard()
     end
 
     f.shareBtn = mkBtn(f, L.TACTIC_SHARE or "Share Callout", rightW, nil, function()
+        local scene = activeScene()
+        if scene then
+            local chapter = scene.chapters[ns.TacticScene.ChapterAt(scene, state.sceneTime)]
+            RTV.ShareText("[" .. (board.bossName or "") .. "] " .. ns.TacticScene.Text(chapter.title) .. " / " .. ns.TacticScene.Text(chapter.text))
+            return
+        end
         RTV.SharePhase(state.key, state.stepId, state.phaseIdx)
     end)
     f.shareBtn:SetHeight(26)
@@ -705,6 +782,13 @@ local function buildBoard()
     end)
     f.animBtn:SetScript("OnLeave", GameTooltip_Hide)
 
+    if ns.TacticScene then
+        f.timeline = ns.TacticScene.CreateTimeline(f, function(t) RTV.SeekScene(t) end)
+        f.timeline:SetSize(CANVAS_SZ - 78 - 8, 22)
+        f.timeline:SetPoint("LEFT", f.animBtn, "RIGHT", 8, 0)
+        f.timeline:Hide()
+    end
+
     f.animDriver = CreateFrame("Frame", nil, f)
     f.animDriver.wait = 0
     f.animDriver:SetScript("OnUpdate", function(self, elapsed)
@@ -716,8 +800,8 @@ local function buildBoard()
     end)
     f.animDriver:Hide()
     f:SetScript("OnShow", function()
-        if f.animDriver then f.animDriver:SetShown(state.animPlaying) end
-        if state.animPlaying then RTV.StepAnimation(0) end
+        if f.animDriver then f.animDriver:SetShown(isPlaying()) end
+        if isPlaying() then RTV.StepAnimation(0) end
     end)
     f:SetScript("OnHide", function()
         if f.animDriver then f.animDriver:Hide() end
@@ -739,7 +823,41 @@ function RTV.StepBoss(delta)
     local nextI = ((cur - 1 + delta) % #list) + 1
     state.stepId = list[nextI].id
     state.phaseIdx = 1
+    state.scene, state.sceneTime, state.scenePlaying = true, 0, true
     RTV.RefreshBoard()
+end
+
+-- The three role cards under the summary, as high as the space below it allows.
+function RTV.LayoutRoles(roles)
+    if board.summary.SetHeight then board.summary:SetHeight(0) end -- else the old height cuts a longer text
+    local rawSumH = (board.summary.GetStringHeight and board.summary:GetStringHeight())
+        or (board.summary.GetHeight and board.summary:GetHeight())
+    local sumH = (type(rawSumH) == "number" and rawSumH > 0) and math.ceil(rawSumH) or 32
+    if sumH < 20 then sumH = 20 end
+    if board.summary.SetHeight then board.summary:SetHeight(sumH) end
+    local roleNames = {
+        tank   = L.TACTIC_ROLE_TANK or "Tank",
+        healer = L.TACTIC_ROLE_HEALER or "Healer",
+        dps    = L.TACTIC_ROLE_DPS or "DPS",
+    }
+    local startY = 70 + sumH + 8
+    local bottomLimit = BOARD_H - 12 - 26 - 8
+    local gap = 6
+    local maxTotal = math.max(150, bottomLimit - startY - gap * 2)
+    local baseH = { 76, 76, 86 }
+    local baseSum = 238
+    local scaleH = (maxTotal < baseSum) and (maxTotal / baseSum) or 1
+    local topY = -startY
+    for i, rk in ipairs({ "tank", "healer", "dps" }) do
+        local rc = board.roleCards[rk]
+        local hCard = math.max(48, math.floor(baseH[i] * scaleH))
+        rc:ClearAllPoints()
+        rc:SetPoint("TOPLEFT", board, "TOPLEFT", RIGHT_X, topY)
+        rc:SetSize(RIGHT_W, hCard)
+        rc.header:SetText(roleNames[rk])
+        rc.body:SetText(tText(roles[rk]))
+        topY = topY - hCard - gap
+    end
 end
 
 function RTV.RefreshBoard()
@@ -764,63 +882,57 @@ function RTV.RefreshBoard()
     end
 
     board.title:SetText(("%s · %s"):format(tText(d.name), L.TACTIC_BOARD_TITLE or "Tactical Board"))
+    board.bossName = bTitle
     board.bossLabel:SetText(("%d/%d %s"):format(bPos, math.max(1, #list), bTitle))
     board.prevBtn:SetEnabled(#list > 1)
     board.nextBtn:SetEnabled(#list > 1)
 
+    local hasScene = ns.TacticScene and ns.TacticScene.Get(state.key, state.stepId) and true or false
+    local scene = activeScene()
+    board.sceneTab:SetText(L.TACTIC_SCENE_TAB or "Moving tactic")
+    board.sceneTab:SetAlpha(scene and 1 or 0.62)
+    if ns.Skin and ns.Skin.Select then ns.Skin.Select(board.sceneTab, scene ~= nil) end
+    board.sceneTab:SetShown(hasScene)
+    board.phaseTabs[1]:ClearAllPoints()
+    if hasScene then
+        board.phaseTabs[1]:SetPoint("LEFT", board.sceneTab, "RIGHT", 6, 0)
+    else
+        board.phaseTabs[1]:SetPoint("TOPLEFT", PAD, -38)
+    end
+    -- beside the film tab the phases share the rest of the row
+    local shownTabs = math.max(1, math.min(#phases, #board.phaseTabs))
+    local tabWidth = hasScene and math.floor((BOARD_W - PAD * 2 - 142 - 6 * (shownTabs - 1)) / shownTabs) or 136
     for i = 1, #board.phaseTabs do
         local tb = board.phaseTabs[i]
+        tb:SetWidth(math.min(216, tabWidth))
         local p = phases[i]
         if p then
             tb:SetText(tText(p.name))
-            tb:SetAlpha(i == state.phaseIdx and 1 or 0.62)
-            if ns.Skin and ns.Skin.Select then ns.Skin.Select(tb, i == state.phaseIdx) end
+            local chosen = not scene and i == state.phaseIdx
+            tb:SetAlpha(chosen and 1 or 0.62)
+            if ns.Skin and ns.Skin.Select then ns.Skin.Select(tb, chosen) end
             tb:Show()
         else
             tb:Hide()
         end
     end
 
-    RTV.RenderDiagram(board.canvas, ph.diagram, CANVAS_SZ, CANVAS_SZ, true)
-    board.legend:SetText(L.TACTIC_LEGEND or "|cffe83838● Boss|r · |cff4fa3f7● Tank|r · |cff4de6b8● Raid|r · |cffb96eff● Add/Mech|r · |cffff6655○ Hazard|r")
-    board.summary:SetText("|cffffd866" .. tText(ph.summary) .. "|r")
-    local rawSumH = (board.summary.GetStringHeight and board.summary:GetStringHeight())
-        or (board.summary.GetHeight and board.summary:GetHeight())
-    local sumH = (type(rawSumH) == "number" and rawSumH > 0) and math.ceil(rawSumH) or 32
-    if sumH < 20 then sumH = 20 end
-    if board.summary.SetHeight then board.summary:SetHeight(sumH) end
-
-    local roleNames = {
-        tank   = L.TACTIC_ROLE_TANK or "Tank",
-        healer = L.TACTIC_ROLE_HEALER or "Healer",
-        dps    = L.TACTIC_ROLE_DPS or "DPS",
-    }
-    local roles = type(ph.roles) == "table" and ph.roles or {}
-    local startY = 70 + sumH + 8
-    local bottomLimit = BOARD_H - 12 - 26 - 8
-    local gap = 6
-    local maxTotal = math.max(150, bottomLimit - startY - gap * 2)
-    local baseH = { 76, 76, 86 }
-    local baseSum = 238
-    local scaleH = (maxTotal < baseSum) and (maxTotal / baseSum) or 1
-    local topY = -startY
-    for i, rk in ipairs({ "tank", "healer", "dps" }) do
-        local rc = board.roleCards[rk]
-        local hCard = math.max(48, math.floor(baseH[i] * scaleH))
-        rc:ClearAllPoints()
-        rc:SetPoint("TOPLEFT", board, "TOPLEFT", RIGHT_X, topY)
-        rc:SetSize(RIGHT_W, hCard)
-        rc.header:SetText(roleNames[rk])
-        rc.body:SetText(tText(roles[rk]))
-        topY = topY - hCard - gap
+    for _, fs in ipairs(board.compass) do fs:SetShown(not scene) end
+    if ns.TacticScene then board.timeline:SetShown(scene ~= nil) end
+    if scene then
+        RTV.RenderDiagram(board.canvas, { arena = "circle" }, CANVAS_SZ, CANVAS_SZ, false)
+        board.legend:SetText(L.TACTIC_SCENE_LEGEND or "")
+        board.timeline:Setup(scene)
+        state.sceneChapter = nil
+    else
+        if ns.TacticScene then ns.TacticScene.Hide(board.canvas) end
+        RTV.RenderDiagram(board.canvas, ph.diagram, CANVAS_SZ, CANVAS_SZ, true)
+        board.legend:SetText(L.TACTIC_LEGEND or "|cffe83838● Boss|r · |cff4fa3f7● Tank|r · |cff4de6b8● Raid|r · |cffb96eff● Add/Mech|r · |cffff6655○ Hazard|r")
+        board.summary:SetText("|cffffd866" .. tText(ph.summary) .. "|r")
+        RTV.LayoutRoles(type(ph.roles) == "table" and ph.roles or {})
     end
     board.shareBtn:SetText(L.TACTIC_SHARE or "Share Callout")
-    if board.animBtn then
-        board.animBtn:SetText(state.animPlaying and (L.TACTIC_ANIM_PAUSE or "⏸ Pause") or (L.TACTIC_ANIM_PLAY or "▶ Play"))
-    end
-    if board.animDriver then
-        board.animDriver:SetShown(state.animPlaying and board:IsShown())
-    end
+    paintAnimButton()
     RTV.StepAnimation(0)
 end
 
@@ -848,6 +960,8 @@ function RTV.Open(dungeonKey, stepId, phaseIdx)
     state.key = dk
     state.stepId = sid
     state.phaseIdx = phaseIdx or 1
+    -- a boss with a moving tactic opens with it, unless a phase was asked for
+    state.scene, state.sceneTime, state.scenePlaying = phaseIdx == nil, 0, true
     buildBoard()
     board:Show()
     RTV.RefreshBoard()
@@ -913,7 +1027,7 @@ function RTV.RenderCardPanel(parentContent, dungeonKey, stepId, width, onPhaseCh
         if mini.roles.SetWordWrap then mini.roles:SetWordWrap(true) end
         mini.expandBtn = mkBtn(mini, L.TACTIC_EXPAND or "Open Board", 104, nil, function()
             local k = (mini._dk or "") .. ":" .. (mini._sid or "")
-            RTV.Open(mini._dk, mini._sid, cardPhaseIdx[k] or 1)
+            RTV.Open(mini._dk, mini._sid, not mini._scene and (cardPhaseIdx[k] or 1) or nil)
         end)
         mini.expandBtn:SetHeight(20)
         mini.shareBtn = mkBtn(mini, L.TACTIC_SHARE_SHORT or "Share", 96, nil, function()
@@ -989,7 +1103,8 @@ function RTV.RenderCardPanel(parentContent, dungeonKey, stepId, width, onPhaseCh
     mini.expandBtn:ClearAllPoints()
     mini.expandBtn:SetSize(btnW, 20)
     mini.expandBtn:SetPoint("TOPLEFT", mini, "TOPLEFT", 0, -y)
-    mini.expandBtn:SetText(L.TACTIC_EXPAND or "Open Board")
+    mini._scene = ns.TacticScene and ns.TacticScene.Get(dungeonKey, stepId) and true or false
+    mini.expandBtn:SetText(mini._scene and (L.TACTIC_SCENE_OPEN or "▶ Moving") or (L.TACTIC_EXPAND or "Open Board"))
     mini.shareBtn:ClearAllPoints()
     mini.shareBtn:SetSize(btnW, 20)
     mini.shareBtn:SetPoint("LEFT", mini.expandBtn, "RIGHT", 4, 0)

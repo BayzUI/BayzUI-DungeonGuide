@@ -252,6 +252,7 @@ local function getMarkBtn(idx)
 end
 
 local function hideLoc()
+    if ns.RoomGuide then ns.RoomGuide.Hide("official") end
     if playerRing then playerRing:Hide() end
     if playerMark then playerMark:Hide() end
     for i = 1, #partyDots do partyDots[i]:Hide() end
@@ -301,8 +302,23 @@ local function drawPlayerAndParty(d, floorRec, rw, rh, left, top, w, h)
     end
     if locDriver then locDriver:Show() end
 
+    local roomShown = false
+    if ns.RoomGuide then
+        local pageMap = recOf(d) and recOf(d).pageMap
+        roomShown = ns.RoomGuide.Paint("official", ink, "BORDER", est, function(run, _, _, x, y, z)
+            local idx = pageMap and pageMap[run.page]
+            if idx and idx ~= st.floorIdx then return nil end
+            local ru, rv = OM.ProjectScene(d.key, floorRec, x, y, z)
+            if not (ru and rv) or ru < 0 or ru > 1 or rv < 0 or rv > 1 then return nil end
+            return left + ru * rw, top + rv * rh
+        end, floorRec, left, top, rw)
+        if st.room ~= est.room or st.roomFor ~= d then
+            st.room, st.roomFor = est.room, d
+            ns.RoomGuide.Sync()
+        end
+    end
     local u, v = OM.ProjectScene(d.key, floorRec, est.x, est.y, est.z)
-    if u and v and u >= -0.05 and u <= 1.05 and v >= -0.05 and v <= 1.05 then
+    if not roomShown and u and v and u >= -0.05 and u <= 1.05 and v >= -0.05 and v <= 1.05 then
         local px, py = left + u * rw, top + v * rh
         if not playerMark and W and W.createPlayerLocWidgets then
             playerRing, playerMark = W.createPlayerLocWidgets(ink, ink:GetFrameLevel() + 7)
@@ -617,6 +633,23 @@ function O.Attach(canvasFrame)
             O.Draw()
         end
     end)
+    -- "I'm here": the nearest route spot to the click on the floor that is shown.
+    local function pinHere(x, y)
+        local d = ns.state and ns.state.viewed
+        local rec = recOf(d)
+        local floorRec = rec and rec.floors and rec.floors[st.floorIdx]
+        local fl, ft = frame:GetLeft(), frame:GetTop()
+        if not (floorRec and fl and ft and ns.PlayerLocation and ns.PlayerLocation.SetManualPoint3D) then return end
+        local _, _, _, rw, rh, left, top = layout()
+        if ns.PlayerLocation.SetManualPoint3D(d, x - fl, ft - y, function(sx, sy, sz)
+            local u, v = ns.OfficialMaps.ProjectScene(d.key, floorRec, sx, sy, sz)
+            if not (u and v) or u < 0 or u > 1 or v < 0 or v > 1 then return nil end
+            return left + u * rw, top + v * rh
+        end) then
+            ns.RoomGuide.SetPicking(false)
+            O.Draw()
+        end
+    end
     local function dragTick()
         if not drag then return end
         local nx, ny = 0, 0
@@ -624,6 +657,7 @@ function O.Attach(canvasFrame)
         local s2 = frame:GetEffectiveScale() or 1
         if s2 <= 0 then s2 = 1 end
         local ddx, ddy = nx / s2 - drag.x, ny / s2 - drag.y
+        if math.abs(ddx) > 4 or math.abs(ddy) > 4 then drag.moved = true end
         if (math.abs(ddx) > 4 or math.abs(ddy) > 4) and ns.db and ns.db.followPlayer and ns.SetFollowPlayer then
             ns.SetFollowPlayer(false, true)
         end
@@ -641,12 +675,16 @@ function O.Attach(canvasFrame)
         if type(GetCursorPosition) == "function" then cx, cy = GetCursorPosition() end
         local sc = frame:GetEffectiveScale() or 1
         if sc <= 0 then sc = 1 end
-        drag = { x = cx / sc, y = cy / sc, px = st.px, py = st.py }
+        drag = { x = cx / sc, y = cy / sc, px = st.px, py = st.py, button = button }
         frame:SetScript("OnUpdate", dragTick)
     end)
     frame:SetScript("OnMouseUp", function()
+        local prev = drag
         drag = nil
         frame:SetScript("OnUpdate", nil)
+        if prev and not prev.moved and ns.RoomGuide and ns.RoomGuide.WantsClick(prev.button) then
+            pinHere(prev.x, prev.y)
+        end
     end)
     frame:SetScript("OnHide", function()
         drag = nil
@@ -692,6 +730,10 @@ function O.Attach(canvasFrame)
                     needFullDraw = true
                 end
             end
+        end
+        if est and est.active and self._room ~= est.room then
+            self._room = est.room
+            needFullDraw = true
         end
         if est and est.active then
             local lx, ly, ldu, ldv = est.x or 0, est.y or 0, est.dirU or 0, est.dirV or -1
