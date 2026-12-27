@@ -44,6 +44,7 @@ Core\Init.lua
 Core\WorldMapDock.lua
 Data\DungeonData.lua
 Data\DungeonMembers.lua
+Data\QuestPickups.lua
 Data\MinimapData.lua
 Data\RoutePaths.lua
 Data\Views3D.lua
@@ -62,8 +63,10 @@ Modules\DungeonSettlement.lua
 Modules\InstanceCap.lua
 Modules\ForeverCompanion.lua
 Modules\EntranceArrow.lua
+Modules\QuestPickup.lua
 UI\DungeonMapWindow.lua
 UI\DungeonExtras.lua
+UI\QuestPickupView.lua
 UI\Map3D.lua
 UI\OfficialMap.lua
 UI\RoomGuide.lua

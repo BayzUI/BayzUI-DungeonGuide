@@ -10,7 +10,7 @@ local L = ns.L
 local Scene = {}
 ns.TacticScene = Scene
 
-local YARDS = 100 -- yards across the canvas between its paddings (the arena circle has a radius of 44)
+local YARDS = 100 -- yards across the canvas between its paddings, unless the scene says otherwise
 
 local FX = {
     safe   = { 0.22, 0.86, 0.52 },
@@ -24,6 +24,9 @@ local FX = {
     shot   = { 1.00, 0.86, 0.36 },
     pool   = { 0.36, 0.86, 0.20 },
     heal   = { 0.36, 0.96, 0.30 },
+    fire   = { 1.00, 0.46, 0.12 },
+    frost  = { 0.52, 0.86, 1.00 },
+    floor  = { 0.56, 0.68, 0.76 },
 }
 local UNIT = {
     B = { size = 24, fill = { 0.86, 0.16, 0.16 }, rim = { 1.00, 0.82, 0.28 } },
@@ -32,6 +35,9 @@ local UNIT = {
     M = { size = 11, fill = { 0.95, 0.46, 0.24 }, rim = { 0.16, 0.06, 0.02 } },
     R = { size = 11, fill = { 0.96, 0.80, 0.32 }, rim = { 0.16, 0.12, 0.02 } },
     G = { size = 14, fill = { 0.50, 0.38, 0.96 }, rim = { 0.88, 0.82, 1.00 } },
+    A = { size = 12, fill = { 0.72, 0.22, 0.30 }, rim = { 1.00, 0.70, 0.60 } }, -- small enemies
+    C = { size = 20, fill = { 0.46, 0.32, 0.18 }, rim = { 0.46, 0.96, 0.56 } }, -- a companion of the raid
+    W = { size = 16, fill = { 0.62, 0.86, 0.96 }, rim = { 1.00, 1.00, 1.00 } }, -- a whirlwind
 }
 -- colour of the boss in each form
 local FORM = {
@@ -40,6 +46,8 @@ local FORM = {
     [1268826] = { 0.16, 0.48, 0.74 },
     [1269150] = { 0.26, 0.56, 0.18 },
 }
+-- bosses that stand side by side: B, B2, B3, B4
+local BOSS = { B2 = { 0.24, 0.46, 0.82 }, B3 = { 0.56, 0.28, 0.80 }, B4 = { 0.80, 0.52, 0.10 } }
 
 function Scene.Get(dungeonKey, stepId)
     local raid = dungeonKey and ns.TacticScenes and ns.TacticScenes.raids[dungeonKey]
@@ -83,6 +91,7 @@ end
 function Scene.Health(scene, t)
     local index = Scene.ChapterAt(scene, t)
     local chapter = scene.chapters[index]
+    if not chapter.hp0 then return nil end
     local stop = Scene.ChapterEnd(scene, index)
     -- the last chapter ends with the boss: his bar is empty when he falls
     if not scene.chapters[index + 1] and scene.life.B then stop = scene.life.B[2] end
@@ -157,10 +166,11 @@ local function unitOf(stage, name)
     u.fill:SetVertexColor(look.fill[1], look.fill[2], look.fill[3], 1)
     u.fill:ClearAllPoints()
     u.fill:SetPoint("CENTER", u.rim, "CENTER", 0, 0)
-    if name:sub(1, 1) == "T" then
+    local kind = name:sub(1, 1)
+    if kind == "T" or kind == "B" then
         u.tag = stage:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
         u.tag:SetPoint("CENTER", u.rim, "CENTER", 0, 0)
-        u.tag:SetText(name:sub(2))
+        u.tag:SetText(kind == "T" and name:sub(2) or "")
     end
     stage.units[name] = u
     return u
@@ -185,7 +195,7 @@ function Scene.Render(canvas, scene, t)
     stage:Show()
     local width, height = canvas:GetWidth(), canvas:GetHeight()
     local pad = 12 * math.min(width, height) / 296
-    local yard = (math.min(width, height) - pad * 2) / YARDS
+    local yard = (math.min(width, height) - pad * 2) / (scene.yards or YARDS)
     local midX, midY = width / 2, height / 2
     local nCircles, nLines, count = 0, 0, 0
 
@@ -237,9 +247,19 @@ function Scene.Render(canvas, scene, t)
                 local ux, uy = (e.x2 - e.x) / length, (e.y2 - e.y) / length
                 line(tipX, tipY, tipX - ux * 3 - uy * 2, tipY - uy * 3 + ux * 2, 3, c, 0.95)
                 line(tipX, tipY, tipX - ux * 3 + uy * 2, tipY - uy * 3 - ux * 2, 3, c, 0.95)
+            elseif e.k == "lane" then
+                line(e.x, e.y, e.x2, e.y2, e.r * 2 * yard, c, 0.26)
+            elseif e.k == "cone" and x then
+                -- a fan of lines: the edges are strong, the inside is faint
+                local n = math.max(6, math.floor(e.half / 3))
+                for i = -n, n do
+                    local a = math.rad(e.dir + e.half * i / n)
+                    local edge = i == -n or i == n
+                    line(x, y, x + math.cos(a) * e.r, y + math.sin(a) * e.r, edge and 2 or 4, c, edge and 0.9 or 0.2)
+                end
             elseif e.k == "pulse" then
                 local beat = ((t - e.a) % e.every) / e.every
-                circle(0, 0, e.r * (0.3 + 0.7 * beat), c, 0.13 * (1 - beat))
+                circle(x or 0, y or 0, e.r * (0.3 + 0.7 * beat), c, 0.13 * (1 - beat))
             elseif x and e.k == "burst" then
                 circle(x, y, e.r * (0.25 + 0.75 * part), c, 0.55 * (1 - part))
             elseif x then
@@ -255,8 +275,19 @@ function Scene.Render(canvas, scene, t)
     for name, u in pairs(stage.units) do
         if not scene.ways[name] then showUnit(u, false) end
     end
+    local newScene = stage.scene ~= scene
+    stage.scene = scene
     for name in pairs(scene.ways) do
         local u = unitOf(stage, name)
+        if newScene and name:sub(1, 1) == "B" then
+            -- several bosses carry the numbers that the texts use
+            local i = tonumber(name:sub(2)) or 1
+            u.tag:SetText(scene.bosses and scene.bosses[i] or "")
+            local own = BOSS["B" .. ((i - 1) % 3 + 1)]
+            if i == 4 and #(scene.bosses or {}) == 4 then own = BOSS.B4 end
+            own = own or UNIT.B.fill
+            u.fill:SetVertexColor(own[1], own[2], own[3], 1)
+        end
         local x, y = Scene.Place(scene, name, t)
         showUnit(u, x ~= nil)
         if x then
@@ -276,9 +307,11 @@ function Scene.Render(canvas, scene, t)
 
     local barWidth = math.max(20, width - 56)
     local health = Scene.Health(scene, t)
-    stage.hpFill:SetWidth(math.max(0.5, barWidth * health / 100))
-    stage.hpFill:SetShown(health > 0)
-    local percentNow = math.ceil(health)
+    stage.hpBack:SetShown(health ~= nil)
+    stage.hpText:SetShown(health ~= nil)
+    stage.hpFill:SetShown(health ~= nil and health > 0)
+    stage.hpFill:SetWidth(math.max(0.5, barWidth * (health or 0) / 100))
+    local percentNow = math.ceil(health or 0)
     if stage.shownHealth ~= percentNow or stage.shownForm ~= chapter.form then
         stage.shownHealth, stage.shownForm = percentNow, chapter.form
         local label = ("%d%%"):format(percentNow)
@@ -295,7 +328,7 @@ function Scene.Render(canvas, scene, t)
         end
         mark:ClearAllPoints()
         mark:SetPoint("BOTTOM", stage.hpBack, "BOTTOMLEFT", barWidth * percent / 100, 0)
-        mark:Show()
+        mark:SetShown(health ~= nil)
     end
     for i = #scene.marks + 1, #stage.marks do stage.marks[i]:Hide() end
 

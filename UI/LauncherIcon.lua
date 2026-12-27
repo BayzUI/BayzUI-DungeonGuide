@@ -109,7 +109,6 @@ function FloatingLauncherButton.handleWidgetMouseClick(self, button)
             ns.StartEntrance((st and st.viewed) or ns.SuggestDungeon())
         end
     else
-        if st and not st.current and not st.viewed then st.viewed = ns.SuggestDungeon() end
         if ns.ToggleMap then ns.ToggleMap() end
     end
 end
@@ -253,10 +252,6 @@ function _G.BayzUI_DungeonGuide_OnAddonCompartmentClick(_, button)
     if button == "MiddleButton" then
         if ns.ToggleFieldMap then ns.ToggleFieldMap() end
         return
-    end
-    local st = ns.state or unitState
-    if st and not st.current and not st.viewed then
-        st.viewed = ns.SuggestDungeon()
     end
     if ns.ToggleMap then ns.ToggleMap() end
 end

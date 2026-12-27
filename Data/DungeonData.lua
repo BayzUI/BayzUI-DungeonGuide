@@ -1304,7 +1304,7 @@ ns.Dungeons = {
     },
     trash = { 287037, 287044, 287045 },
     trashGroups = { { name = { ko = "일반 몹", en = "Trash mobs" }, trash = true, loot = { 287037, 287044, 287045 } } },
-    notes = { { ko = "색깔별 패널 넷마다 같은 색 마력의 수정(붉은·푸른·녹색·노란) 15개를 넣어야 나나야에게 갈 수 있습니다.", en = "Each of the four colored panels needs 15 Power Crystals of its color (red, blue, green, yellow) before Nanaya." }, { ko = "안에서 탈것을 탈 수 있습니다.", en = "Mounts work inside." } },
+    notes = { { ko = "색깔별 패널 넷마다 같은 색 마력의 수정(붉은·푸른·녹색·노란) 15개를 넣어야 나나야에게 갈 수 있습니다.", en = "Each of the four colored panels needs 15 Power Crystals of its color (red, blue, green, yellow) before Nanaya." }, { ko = "안에서 탈것을 탈 수 있습니다.", en = "Mounts work inside." }, { ko = "12/22 확인: 덩굴손 몹이 이제 멀리서도 독 화살을 씁니다. 여러 마리를 몰 때 원거리 피해에 대비하세요.", en = "As of Dec 22: Lashers now cast Poison Bolt from range. Expect ranged damage on large pulls." } },
   },
   {
     key = "barrow-deeps", slug = "barrow-deeps", levels = "60", raidSize = 10, opensAt = 1796857200,

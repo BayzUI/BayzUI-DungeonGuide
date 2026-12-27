@@ -1646,7 +1646,12 @@ function DungeonRouteWindow.listWheel(_, delta)
     DungeonRouteWindow.assignListOffset((listOffsets[listScrollKey] or 0) - delta * 36)
 end
 
+function DungeonRouteWindow.listParts()
+    return listContent, qrows, rowWidgets, tipText, questNote, LIST_CONTENT_W
+end
+
 function DungeonRouteWindow.beginList(d, tab)
+    if ns.QuestPickupView then ns.QuestPickupView.Hide() end
     listScrollKey = d.key .. ":" .. tab
     listRestoreOffset = listOffsets[listScrollKey] or 0
 end
@@ -7768,12 +7773,13 @@ function DungeonRouteWindow.plotRouteList(d, nextIndex)
 end
 
 function DungeonRouteWindow.plotQuestList(d)
+    if ns.QuestPickupView and ns.QuestPickupView.Plot(d) then return end
     DungeonRouteWindow.beginList(d, "quest")
     DungeonRouteWindow.dismissTrashBtns()
     for subIndex = 1, #rowWidgets do rowWidgets[subIndex]:Hide() end
     tipText:Hide()
     DungeonRouteWindow.plotLoot(nil)
-    local coordY, entryKey = 0, 0
+    local coordY, entryKey = ns.QuestPickupView and ns.QuestPickupView.Header(d) or 0, 0
     local brooch = d.key == "barrow-deeps" and DungeonRouteWindow.barrowBroochProgress() or nil
     for _, priorityQueue in ipairs(d.quests or {}) do
         if ns.IsRouteStepVisibleOnFloor(priorityQueue) then

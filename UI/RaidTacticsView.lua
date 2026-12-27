@@ -920,7 +920,7 @@ function RTV.RefreshBoard()
     for _, fs in ipairs(board.compass) do fs:SetShown(not scene) end
     if ns.TacticScene then board.timeline:SetShown(scene ~= nil) end
     if scene then
-        RTV.RenderDiagram(board.canvas, { arena = "circle" }, CANVAS_SZ, CANVAS_SZ, false)
+        RTV.RenderDiagram(board.canvas, { arena = scene.arena or "circle" }, CANVAS_SZ, CANVAS_SZ, false)
         board.legend:SetText(L.TACTIC_SCENE_LEGEND or "")
         board.timeline:Setup(scene)
         state.sceneChapter = nil

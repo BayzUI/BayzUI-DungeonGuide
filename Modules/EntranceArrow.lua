@@ -281,6 +281,18 @@ local function tryStartSharedArrow(e, name)
     return true
 end
 
+ns.PointSharedArrow = tryStartSharedArrow
+ns.PlayerMapSpot = EntranceArrowNavigator.resolvePlayerMapPos
+ns.WorldFromMap = EntranceArrowNavigator.resolveWorldPos
+ns.ZoneName = EntranceArrowNavigator.resolveZoneName
+
+function ns.ClearSharedArrow()
+    local arrow = sharedWaypointArrow()
+    if arrow and type(arrow.SetLabel) == "function" then pcall(arrow.SetLabel, nil) end
+    if C_Map and type(C_Map.ClearUserWaypoint) == "function" then pcall(C_Map.ClearUserWaypoint) end
+    if arrow then pcall(arrow.Refresh) end
+end
+
 function ns.StartEntrance(d, entrance)
     d = d or unitState.viewed or unitState.current or ns.Dungeons[1]
     if not d then return end
@@ -290,6 +302,7 @@ function ns.StartEntrance(d, entrance)
         return
     end
 
+    if ns.QuestPickup then ns.QuestPickup.Release() end
     targetKey = d
     targetEntrance = (e and e.isSpiritShortcut and e) or (d.alternateEntrance and (e == d.entrance or e == d.alternateEntrance) and e) or nil
     entCacheMap, entCacheWPos, lastArrowText = nil, nil, nil
@@ -310,10 +323,7 @@ function ns.StopEntrance(quiet)
     targetKey, targetEntrance = nil, nil
     if usedSharedArrow then
         usedSharedArrow = false
-        local arrow = sharedWaypointArrow()
-        if arrow and type(arrow.SetLabel) == "function" then pcall(arrow.SetLabel, nil) end
-        if C_Map and type(C_Map.ClearUserWaypoint) == "function" then pcall(C_Map.ClearUserWaypoint) end
-        if arrow then pcall(arrow.Refresh) end
+        ns.ClearSharedArrow()
     end
     if windowFrame then windowFrame:Hide() end
     if not quiet then ns.Print(L.ENTRANCE_STOP) end
