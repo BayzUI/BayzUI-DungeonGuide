@@ -1,17 +1,17 @@
-# v1.0.7
+# v1.0.8
 
 ### 한국어
-- 추가: 하이잘 정상의 야생왕에 움직이는 공략을 넣었습니다. 전술판에서 "움직이는 공략"을 누르면 탱커, 힐러, 근접, 원거리가 어디에 서고 언제 움직이는지 시간 순서로 보여 줍니다. 자리와 시간은 이해를 돕는 예시입니다.
-- 추가: 정확한 위치를 알 수 없을 때는 짐작한 화살표 대신 지금 있는 방을 밝게 보여 줍니다. 방을 모르면 다음 보스까지의 구간이 밝아집니다. 위치를 다시 알 수 있게 되면 자동으로 화살표로 돌아옵니다.
-- 추가: "여기예요" 버튼을 누르고 지도에서 서 있는 곳을 찍으면 화살표를 그 자리에 놓습니다.
-- 추가: "실제 위치 보기" 버튼으로 게임 미니맵을 던전 지도 자리에 크게 볼 수 있습니다. 다시 누르면 원래대로 돌아갑니다.
-- 추가: 오버레이 지도 아래에 이동, 확대·축소, 켜기/끄기 조작 키 안내를 넣었습니다.
-- 수정: 게임이 숨긴 이름을 공용 기능이 확인할 때 오류가 날 수 있던 곳을 고쳤습니다.
+- 추가: 퀘스트 탭에 "받는 순서 보기"를 넣었습니다. 던전에 가기 전에 받아 두면 좋은 퀘스트와 선행 퀘스트를 지금 있는 곳에서 던전 입구까지 도는 순서대로 보여 줍니다.
+- 추가: "안내 시작"을 누르면 첫 장소로 화살표가 나오고, 퀘스트를 받거나 완료하면 다음 장소로 넘어갑니다. 다 받으면 던전 입구로 안내합니다.
+- 추가: 던전 안에서 받는 퀘스트와 위치가 확인되지 않은 퀘스트는 순서에 넣지 않고 이유와 함께 따로 보여 줍니다.
+- 추가: 하이잘 정상의 우두머리 13마리 모두 "움직이는 공략"으로 볼 수 있습니다. 자리와 움직임, 탱커·힐러·딜러가 할 일을 순서대로 보여 줍니다.
+- 추가: 구제자의 정원 준비 안내에 덩굴손 몹이 멀리서도 독 화살을 쓴다는 내용을 넣었습니다.
+- 수정: 애드온 아이콘으로 열 때와 명령어로 열 때 다른 던전이 먼저 나올 수 있던 것을 같게 했습니다.
 
 ### English
-- Added: a moving tactic for the Wild King on Hyjal Summit. Press "Moving tactic" on the tactics board to see where tanks, healers, melee and ranged stand and when they move. Positions and timings are examples.
-- Added: when your exact spot is unknown, the map lights up the room you are in instead of drawing a guessed arrow. If the room is unknown too, the stretch to the next boss lights up. The arrow returns by itself once your position is known again.
-- Added: press "I'm here" and click where you stand on the map to put the arrow there.
-- Added: the "Live minimap" button shows the game's minimap enlarged in place of the dungeon map. Press it again to go back.
-- Added: a line under the overlay map with the keys to move, zoom and show or hide it.
-- Fixed: the shared features could raise an error when checking a name the game keeps hidden.
+- Added: "Pickup order" on the quest tab. It lists the quests worth taking before a dungeon, and the quests that lead to them, in walking order from where you are to the entrance.
+- Added: start the guide and an arrow points to the first place, then moves on as you take or hand in each quest. When everything is taken it leads to the dungeon entrance.
+- Added: quests taken inside the dungeon and quests whose location is not confirmed are listed separately with the reason.
+- Added: moving tactics for all 13 Hyjal Summit bosses, showing positions, movement and what tanks, healers and damage dealers do, step by step.
+- Added: a note that Lashers now cast Poison Bolt from range on the Shaper's Terrace preparation tab.
+- Fixed: opening the window from the addon icon and from the command could start on different dungeons.
