@@ -274,10 +274,11 @@ local CLASS_ARMOR = {
 }
 
 local TIER1_TOKEN_IDS = {
-    [279024] = "harbinger", [279025] = "sentinel", [279026] = "warden",
-    [279028] = "sentinel",  [279029] = "warden",   [279030] = "harbinger",
-    [279031] = "harbinger", [279032] = "sentinel", [279033] = "warden",
+    [279024] = "warden",    [279025] = "sentinel", [279026] = "harbinger",
+    [279028] = "warden",    [279029] = "sentinel", [279030] = "harbinger",
+    [279031] = "warden",    [279032] = "sentinel", [279033] = "harbinger",
     [279034] = "warden",    [279035] = "sentinel", [279036] = "harbinger",
+    [279037] = "warden",    [279038] = "sentinel", [279039] = "harbinger",
     [279040] = "warden",    [279041] = "sentinel", [279042] = "harbinger",
 }
 

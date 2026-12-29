@@ -1,6 +1,6 @@
 local _, ns = ...
 
-local type, ipairs, tonumber, tostring, pcall, time = type, ipairs, tonumber, tostring, pcall, time
+local type, ipairs, pairs, tonumber, tostring, pcall, time = type, ipairs, pairs, tonumber, tostring, pcall, time
 local floor, max = math.floor, math.max
 local tremove, sort, concat, format = table.remove, table.sort, table.concat, string.format
 
@@ -20,6 +20,8 @@ local currentDungeon = nil
 local badgeFrame = nil
 local refreshTicker = nil
 local forceVisible = false
+local fullDungeons = {}
+local readyWait = 0
 
 local function L(key, fallback)
     local tbl = ns.L
@@ -116,7 +118,9 @@ function InstanceCap.RecordEntry(instName, instID, uid, now)
     }
     while #list > MAX_ENTRIES do tremove(list, 1) end
     lastInsideKey, lastInsideAt = key, now
+    ns.db.instanceCapHidden = nil
     InstanceCap.RefreshUI(now)
+    InstanceCap.CheckReady(now)
     return true
 end
 
@@ -178,6 +182,57 @@ function InstanceCap.Summary(now)
         groups = groups,
         entries = list,
     }
+end
+
+local function notifyOn()
+    return not (ns.db and ns.db.instanceCapNotify == false)
+end
+
+local function announce(names)
+    local text = format(L("CAP_READY_FMT", "You can enter again: %s"), concat(names, ", "))
+    if ns.Print then ns.Print(text) end
+    if type(UIErrorsFrame) == "table" and type(UIErrorsFrame.AddMessage) == "function" then
+        pcall(UIErrorsFrame.AddMessage, UIErrorsFrame, text, 0.45, 0.95, 0.65)
+    end
+    if type(PlaySound) == "function" then
+        pcall(PlaySound, (type(SOUNDKIT) == "table" and SOUNDKIT.READY_CHECK) or 8960, "Master")
+    end
+end
+
+-- Says once when a dungeon that had used up its five entries has a free one again. In combat it waits for the end.
+function InstanceCap.CheckReady(now)
+    if InstanceCap.DailyLockout() then
+        fullDungeons = {}
+        return
+    end
+    now = tonumber(now) or nowSec()
+    local groups, still, soonest = InstanceCap.Groups(now), {}, nil
+    for i = 1, #groups do
+        local g = groups[i]
+        if g.locked then
+            still[g.key] = true
+            fullDungeons[g.key] = tostring(g.name or "?")
+            if not soonest or g.nextFreeIn < soonest then soonest = g.nextFreeIn end
+        end
+    end
+    local names, fighting = {}, ns.InCombat and ns.InCombat()
+    for key, name in pairs(fullDungeons) do
+        if not still[key] and not fighting then
+            names[#names + 1] = name
+            fullDungeons[key] = nil
+        end
+    end
+    if #names > 0 and notifyOn() then
+        sort(names)
+        announce(names)
+    end
+    if soonest and C_Timer and C_Timer.After then
+        readyWait = readyWait + 1
+        local mine = readyWait
+        C_Timer.After(soonest + 1, function()
+            if mine == readyWait then InstanceCap.CheckReady() end
+        end)
+    end
 end
 
 function InstanceCap.FormatDuration(sec)
@@ -336,9 +391,7 @@ local function ensureBadge()
     end)
     f:SetScript("OnMouseUp", function(_, button)
         if button == "RightButton" then
-            forceVisible = false
-            f:Hide()
-            InstanceCap.StopTicker()
+            InstanceCap.HideBadge()
         end
     end)
     f:SetScript("OnEnter", function(self) showTooltip(self) end)
@@ -379,18 +432,27 @@ function InstanceCap.ResetPosition()
     end
 end
 
+-- Put away by the player: stays away, also after a reload, until the next dungeon is entered.
+function InstanceCap.HideBadge()
+    forceVisible = false
+    if ns.db then ns.db.instanceCapHidden = true end
+    InstanceCap.RefreshUI()
+end
+
 function InstanceCap.ToggleBadge()
     if InstanceCap.DailyLockout() then
         if ns.Print then ns.Print(L("CAP_HARDCORE", "Hardcore below level 60: each dungeon locks for at least 24 hours, so the hourly counter is off.")) end
         InstanceCap.RefreshUI()
         return
     end
-    forceVisible = not forceVisible
+    if badgeFrame and badgeFrame:IsShown() then return InstanceCap.HideBadge() end
+    forceVisible = true
+    if ns.db then ns.db.instanceCapHidden = nil end
     InstanceCap.RefreshUI()
 end
 
 function InstanceCap.RefreshUI(now)
-    if not isEnabled() or InstanceCap.DailyLockout() then
+    if not isEnabled() or InstanceCap.DailyLockout() or (ns.db and ns.db.instanceCapHidden) then
         if badgeFrame then badgeFrame:Hide() end
         InstanceCap.StopTicker()
         return
@@ -466,8 +528,10 @@ if ef then
     ef:SetScript("OnEvent", function(_, ev)
         if ev == "PLAYER_ENTERING_WORLD" or ev == "ZONE_CHANGED_NEW_AREA" then
             checkCurrentZone()
+            InstanceCap.CheckReady()
         else
             InstanceCap.RefreshUI()
+            if ev == "PLAYER_REGEN_ENABLED" then InstanceCap.CheckReady() end
         end
     end)
 end

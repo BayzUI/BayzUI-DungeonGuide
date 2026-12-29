@@ -572,9 +572,14 @@ local function ensureWindow()
                                 function() return ns.db.instanceCapBadge ~= false end,
                                 function(v)
                                     ns.db.instanceCapBadge = v
+                                    ns.db.instanceCapHidden = nil
                                     if ns.RefreshInstanceCap then ns.RefreshInstanceCap() end
                                 end,
                                 function() return L.CAP_ENABLE_TIP end),
+                            toggleRow("instanceCapNotify", function() return L.CAP_NOTIFY end,
+                                function() return ns.db.instanceCapNotify ~= false end,
+                                function(v) ns.db.instanceCapNotify = v end,
+                                function() return L.CAP_NOTIFY_TIP end),
                             toggleRow("editMode", function() return SettingsDialog.cleanColonVal(L.OPT_EDIT) end,
                                 function() return state.edit end, function(v) ns.SetEditMode(v) end,
                                 function() return L.TIP_OPT_EDIT end),

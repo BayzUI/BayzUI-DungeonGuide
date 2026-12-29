@@ -405,6 +405,7 @@ function DungeonRouteWindow.stepTooltip(owner, d, index)
     local _, remaining = ns.BossMembers(d, index)
     if remaining and #remaining > 0 then GameTooltip:AddLine(L.MEMBERS_LEFT:format(table.concat(remaining, ", ")), 1, 0.82, 0.35, true) end
     if step.quest then GameTooltip:AddLine("! " .. L.QUEST_MARK, 1, 0.82, 0) end
+    ns.QuestColors.TooltipLines(d, step)
     local position = d.bliz and d.bliz.steps and d.bliz.steps[step.id]
     if position and position.candidates then GameTooltip:AddLine(L.PIN_CANDIDATES, 1, 0.75, 0.3, true) end
 
@@ -1843,7 +1844,8 @@ function DungeonRouteWindow.questSpotTooltip(owner, d, qid, spot)
     if not (owner and d and spot) then return end
     local q = DungeonRouteWindow.questById(d, qid)
     GameTooltip:SetOwner(owner, "ANCHOR_RIGHT")
-    GameTooltip:SetText(q and ns.QuestTitle(q) or translationHelper(spot.name), 1, 0.82, 0)
+    local color = ns.QuestColors and ns.QuestColors.Of(d, qid) or { 1, 0.82, 0 }
+    GameTooltip:SetText(q and ns.QuestTitle(q) or translationHelper(spot.name), color[1], color[2], color[3])
     local target = translationHelper(spot.name)
     if target and target ~= "" and (not q or target ~= ns.QuestTitle(q)) then
         GameTooltip:AddLine(target, 1, 1, 1, true)
@@ -5234,6 +5236,7 @@ function DungeonRouteWindow.plotMarkers(d, page, nextIndex, sc)
                 matchRef.check:SetShown(done and (usedPortrait or step.kind ~= "boss"))
                 if matchRef.doneX then matchRef.doneX:SetShown((not usedPortrait) and done and step.kind == "boss") end
             end
+            ns.QuestColors.Dots(matchRef, d, step, done)
             local hasNext2 = (index == nextIndex) or (unitState.targetStep == index and unitState.current == d)
             matchRef.glow:SetShown(hasNext2)
             if matchRef.pulse then if hasNext2 then matchRef.pulse:Play() else matchRef.pulse:Stop() end end
@@ -5368,12 +5371,10 @@ end
 
 function DungeonRouteWindow.plotQuestSpots(d, page, sc)
     local shown = 0
-    local qid = unitState.selectedQuest
-    local spots = qid and DungeonRouteWindow.questSpotsFor(d, qid)
-    if spots and page and not page.flow then
+    if page and not page.flow then
         local allOffsets = (page.key == DungeonRouteWindow.allKey(d)) and d.bliz and d.bliz.all and d.bliz.all.offsets or nil
-        for _, spot in ipairs(spots) do
-            local pos
+        for _, entry in ipairs(ns.QuestColors.Spots(d)) do
+            local spot, pos = entry.spot, nil
             if spot.pos then
                 if spot.page == page.key then
                     pos = spot.pos
@@ -5382,13 +5383,14 @@ function DungeonRouteWindow.plotQuestSpots(d, page, sc)
                     pos = { spot.pos[1] * t[3] + t[1], spot.pos[2] * t[3] + t[2] }
                 end
             end
-            if pos and DungeonRouteWindow.inView(pos) and DungeonRouteWindow.showQuestSpot(spot, qid) then
+            if pos and DungeonRouteWindow.inView(pos) then
                 shown = shown + 1
                 local pin = DungeonRouteWindow.resolveQuestSpotPin(shown)
-                pin.d, pin.qid, pin.spot = d, qid, spot
-                local focused = DungeonRouteWindow.focusedQuestSpot(d, qid)
-                pin.ring:SetAlpha((not focused or focused == spot) and 1 or 0.5)
-                DungeonRouteWindow.updateWidgetAnchorPosition(pin, sc, pos)
+                pin.d, pin.qid, pin.spot = d, entry.q.id, spot
+                ns.QuestColors.PaintPin(pin, entry)
+                DungeonRouteWindow.updateWidgetAnchorPosition(pin, sc, pos, entry.shift)
+                pin:ClearAllPoints()
+                pin:SetPoint("CENTER", canvasFrame, "TOPLEFT", pin._ax / pin:GetScale(), pin._ay / pin:GetScale())
                 local atlas = spot.kind == "npc" and MARK_ATLAS.npc or QUEST_BADGE_ATLAS
                 if not DungeonRouteWindow.setMarkAtlas(pin.icon, atlas) then
                     pin.icon:SetColorTexture(1, 0.85, 0.15, 1)
@@ -7781,6 +7783,7 @@ function DungeonRouteWindow.plotQuestList(d)
     DungeonRouteWindow.plotLoot(nil)
     local coordY, entryKey = ns.QuestPickupView and ns.QuestPickupView.Header(d) or 0, 0
     local brooch = d.key == "barrow-deeps" and DungeonRouteWindow.barrowBroochProgress() or nil
+    local anyColor
     for _, priorityQueue in ipairs(d.quests or {}) do
         if ns.IsRouteStepVisibleOnFloor(priorityQueue) then
             entryKey = entryKey + 1
@@ -7805,13 +7808,18 @@ function DungeonRouteWindow.plotQuestList(d)
                 end
             end
             local statusW = math.ceil(DungeonRouteWindow.getSafeStringWidth(rowEntry.status, 48))
-            local nameHeight = DungeonRouteWindow.resolveTextHeight(rowEntry.name, ns.QuestTitle(priorityQueue), math.max(90, LIST_CONTENT_W - math.max(54, statusW + 10)))
+            local questColor = ns.QuestColors.Of(d, priorityQueue.id)
+            local indent = questColor and 6 or 0
+            anyColor = anyColor or questColor
+            ns.QuestColors.Bar(rowEntry, questColor)
+            rowEntry.name:SetPoint("TOPLEFT", 2 + indent, 0)
+            local nameHeight = DungeonRouteWindow.resolveTextHeight(rowEntry.name, ns.QuestTitle(priorityQueue), math.max(84, LIST_CONTENT_W - indent - math.max(54, statusW + 10)))
             local description = translationHelper(priorityQueue.giver)
             if brooch and (priorityQueue.id == 96265 or priorityQueue.id == 96266) then
                 local preparation = DungeonRouteWindow.barrowBroochText(priorityQueue, brooch)
                 if preparation then description = preparation .. "\n" .. (description or "") end
             end
-            local giverHeight = DungeonRouteWindow.resolveTextHeight(rowEntry.giver, description, LIST_CONTENT_W - 10)
+            local giverHeight = DungeonRouteWindow.resolveTextHeight(rowEntry.giver, description, LIST_CONTENT_W - 10 - indent)
             local rowHeight = nameHeight + 2 + giverHeight + 6
             rowEntry:SetHeight(rowHeight)
             coordY = coordY - rowHeight
@@ -7824,6 +7832,8 @@ function DungeonRouteWindow.plotQuestList(d)
                     goal.sel:SetShown(DungeonRouteWindow.focusedQuestSpot(d, priorityQueue.id) == entry.spot)
                     goal:ClearAllPoints()
                     goal:SetPoint("TOPLEFT", 0, coordY)
+                    ns.QuestColors.Bar(goal, questColor)
+                    goal.name:SetPoint("TOPLEFT", 2, 0)
                     if entry.state == "done" then
                         goal.status:SetText("|cff55ff55" .. L.Q_DONE .. "|r")
                     elseif entry.state == "pending" then
@@ -7845,7 +7855,8 @@ function DungeonRouteWindow.plotQuestList(d)
     for subIndex = entryKey + 1, #qrows do qrows[subIndex]:Hide() end
     questNote:ClearAllPoints()
     questNote:SetPoint("TOPLEFT", 4, coordY - 6)
-    local noteHeight = DungeonRouteWindow.resolveTextHeight(questNote, entryKey == 0 and L.NO_QUESTS or L.Q_NOTE, LIST_CONTENT_W - 8)
+    local noteHeight = DungeonRouteWindow.resolveTextHeight(questNote, entryKey == 0 and L.NO_QUESTS
+        or anyColor and (L.Q_NOTE .. "\n" .. L.Q_COLORS) or L.Q_NOTE, LIST_CONTENT_W - 8)
     DungeonRouteWindow.finishList(-coordY + 6 + noteHeight + 8)
     questNote:Show()
 end

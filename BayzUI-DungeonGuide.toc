@@ -65,6 +65,7 @@ Modules\ForeverCompanion.lua
 Modules\EntranceArrow.lua
 Modules\QuestPickup.lua
 UI\DungeonMapWindow.lua
+UI\QuestColors.lua
 UI\DungeonExtras.lua
 UI\QuestPickupView.lua
 UI\Map3D.lua

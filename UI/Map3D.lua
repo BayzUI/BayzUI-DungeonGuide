@@ -871,6 +871,7 @@ function M.Draw()
             end
             local quest = step.quest and not done and step.kind ~= "object" and step.kind ~= "task"
             b.quest:SetShown(quest and W and W.setMarkAtlas(b.quest, QUEST_ATLAS) and true or false)
+            ns.QuestColors.Dots(b, d, step, done)
             b.d, b.index = d, i
             local pad = math.max(markSize, size)
             b:SetShown(x > -pad and x < w + pad and y > -pad and y < h + pad)
@@ -884,20 +885,21 @@ function M.Draw()
     end
 
     local qUsed = 0
-    if qSpots then
-        for _, spot in ipairs(qSpots) do
-            if spot.p3 and W.showQuestSpot(spot, selectedQuest)
-                and (not M.HasRegions(d) or spot.page == ns.state.shownPage) then
-                qUsed = qUsed + 1
-                local qb = questButton(qUsed)
-                local x, y = P(spot.p3[1], spot.p3[2], spot.p3[3])
-                qb:ClearAllPoints(); qb:SetPoint("CENTER", ink, "TOPLEFT", x, -y)
-                qb:SetFrameLevel(ink:GetFrameLevel() + 6)
-                local atlas = spot.kind == "npc" and (ns.MARK_ATLAS and ns.MARK_ATLAS.npc) or QUEST_ATLAS
-                if not W.setMarkAtlas(qb.icon, atlas) then qb.icon:SetColorTexture(1, 0.85, 0.15, 1) end
-                qb.d, qb.qid, qb.spot = d, selectedQuest, spot
-                qb:SetShown(x > -markSize and x < w + markSize and y > -markSize and y < h + markSize)
-            end
+    for _, entry in ipairs(ns.QuestColors.Spots(d)) do
+        local spot = entry.spot
+        if spot.p3 and (not M.HasRegions(d) or spot.page == ns.state.shownPage) then
+            qUsed = qUsed + 1
+            local qb = questButton(qUsed)
+            ns.QuestColors.PaintPin(qb, entry)
+            local x, y = P(spot.p3[1], spot.p3[2], spot.p3[3])
+            x = x + entry.shift
+            local scale = qb:GetScale()
+            qb:ClearAllPoints(); qb:SetPoint("CENTER", ink, "TOPLEFT", x / scale, -y / scale)
+            qb:SetFrameLevel(ink:GetFrameLevel() + 6)
+            local atlas = spot.kind == "npc" and (ns.MARK_ATLAS and ns.MARK_ATLAS.npc) or QUEST_ATLAS
+            if not W.setMarkAtlas(qb.icon, atlas) then qb.icon:SetColorTexture(1, 0.85, 0.15, 1) end
+            qb.d, qb.qid, qb.spot = d, entry.q.id, spot
+            qb:SetShown(x > -markSize and x < w + markSize and y > -markSize and y < h + markSize)
         end
     end
     for n = qUsed + 1, #questBtns do questBtns[n]:Hide() end
