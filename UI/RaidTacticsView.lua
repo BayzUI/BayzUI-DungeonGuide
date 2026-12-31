@@ -10,7 +10,7 @@ local L = ns.L
 local RTV = {}
 ns.RaidTacticsView = RTV
 
-local BOARD_W, BOARD_H = 604, 442
+local BOARD_W, BOARD_H = 604, 474
 local CANVAS_SZ = 296
 local PAD = 12
 local RIGHT_X = PAD + CANVAS_SZ + 14
@@ -403,6 +403,21 @@ local function hideAnimDots(canvas)
     pool.nAnimDots = 0
 end
 
+local function viewChanged(reason)
+    if ns.TacticDraw then ns.TacticDraw.ViewChanged(reason) end
+end
+
+-- What the board shows now, for drawing on it (UI/TacticDraw.lua).
+function RTV.CurrentView()
+    if not (board and state.key and state.stepId) then return nil end
+    local scene = activeScene()
+    return {
+        key = state.key, stepId = state.stepId, film = scene ~= nil, open = board:IsShown(),
+        index = scene and ns.TacticScene.ChapterAt(scene, state.sceneTime) or state.phaseIdx,
+        time = scene and state.sceneTime or 0, playing = isPlaying() and true or false,
+    }
+end
+
 -- The words beside the stage change only when a new chapter begins.
 local function fillSceneText(scene, index)
     local chapter = scene.chapters[index]
@@ -421,14 +436,20 @@ function RTV.StepScene(dt)
         if state.sceneTime >= scene.dur then RTV.SetAnimPlaying(false) end
     end
     local index = ns.TacticScene.ChapterAt(scene, state.sceneTime)
-    if index ~= state.sceneChapter then fillSceneText(scene, index) end
+    if index ~= state.sceneChapter then
+        fillSceneText(scene, index)
+        viewChanged("step")
+    end
     board.timeline:SetTime(state.sceneTime)
     return ns.TacticScene.Render(board.canvas, scene, state.sceneTime)
 end
 
 function RTV.SeekScene(t)
     state.sceneTime = t
-    RTV.SetAnimPlaying(true)
+    -- with the drawing tools open a chapter is entered to draw on it, so it stands still
+    RTV.SetAnimPlaying(not (ns.TacticDraw and ns.TacticDraw.IsEditing()))
+    RTV.StepScene(0)
+    viewChanged("play")
 end
 
 function RTV.StepAnimation(dt)
@@ -554,6 +575,7 @@ end
 
 function RTV.ToggleAnimation()
     RTV.SetAnimPlaying(not isPlaying())
+    viewChanged("play")
 end
 
 local function raidBossSteps(d)
@@ -762,7 +784,7 @@ local function buildBoard()
         RTV.SharePhase(state.key, state.stepId, state.phaseIdx)
     end)
     f.shareBtn:SetHeight(26)
-    f.shareBtn:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -PAD, 12)
+    f.shareBtn:SetPoint("BOTTOMRIGHT", f, "BOTTOMRIGHT", -PAD, 44)
     f.shareBtn:SetScript("OnEnter", function(self)
         GameTooltip:SetOwner(self, "ANCHOR_TOP")
         GameTooltip:SetText(L.TACTIC_SHARE_TIP or "Broadcast current phase callout to Raid/Party chat", 1, 1, 1, 1, true)
@@ -809,6 +831,7 @@ local function buildBoard()
     end)
 
     f:Hide()
+    if ns.TacticDraw then ns.TacticDraw.Attach(f, mkBtn) end
     return f
 end
 
@@ -841,7 +864,7 @@ function RTV.LayoutRoles(roles)
         dps    = L.TACTIC_ROLE_DPS or "DPS",
     }
     local startY = 70 + sumH + 8
-    local bottomLimit = BOARD_H - 12 - 26 - 8
+    local bottomLimit = BOARD_H - 12 - 32 - 26 - 8
     local gap = 6
     local maxTotal = math.max(150, bottomLimit - startY - gap * 2)
     local baseH = { 76, 76, 86 }
@@ -933,6 +956,21 @@ function RTV.RefreshBoard()
     end
     board.shareBtn:SetText(L.TACTIC_SHARE or "Share Callout")
     paintAnimButton()
+    RTV.StepAnimation(0)
+    viewChanged("view")
+end
+
+-- The board as somebody else shows it (UI/TacticDraw.lua).
+function RTV.ShowView(key, stepId, film, index, time, playing)
+    if not (board and board:IsShown() and state.key == key and state.stepId == stepId
+        and (activeScene() ~= nil) == film and (film or state.phaseIdx == index)) then
+        RTV.Open(key, stepId, index)
+        state.scene, state.sceneTime = film, time
+        RTV.RefreshBoard()
+    end
+    local scene = activeScene()
+    if scene then state.sceneTime = math.max(0, math.min(scene.dur, time)) end
+    RTV.SetAnimPlaying(playing)
     RTV.StepAnimation(0)
 end
 

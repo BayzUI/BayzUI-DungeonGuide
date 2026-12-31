@@ -239,21 +239,9 @@ function Pickup.StopLines(stop)
     return lines
 end
 
-local function waypointNow()
-    if not (C_Map and C_Map.HasUserWaypoint and C_Map.GetUserWaypoint) then return end
-    if not ns.IsTruthySafeValue(ns.UnwrapSafeValue(C_Map.HasUserWaypoint)) then return end
-    local point = ns.UnwrapSafeValue(C_Map.GetUserWaypoint)
-    local pos = type(point) == "table" and point.position or nil
-    if type(pos) ~= "table" then return end
-    return ns.CoerceSafeNumber(point.uiMapID), ns.CoerceSafeNumber(pos.x), ns.CoerceSafeNumber(pos.y)
-end
+local waypointNow = ns.WaypointNow
 
--- false when the player has set another waypoint since: theirs stays
-local function stillOurs()
-    local map, x, y = waypointNow()
-    if not (map and x and y and guide.map) then return true end
-    return map == guide.map and math.abs(x - guide.x) < 0.002 and math.abs(y - guide.y) < 0.002
-end
+local function stillOurs() return ns.WaypointStillAt(guide.map, guide.x, guide.y) end
 
 local function save()
     if ns.char then ns.char.questPickup = guide and { d = guide.d.key, stop = guide.key, map = guide.map, x = guide.x, y = guide.y } or nil end

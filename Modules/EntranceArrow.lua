@@ -9,6 +9,7 @@ local unitState = ns.state
 local ARROW = "Interface\\Minimap\\MinimapArrow"
 local windowFrame, targetKey, targetEntrance, elapsedAcc = nil, nil, nil, 0
 local usedSharedArrow = false
+local pinMap, pinX, pinY
 local entCacheMap, entCacheX, entCacheY, entCacheCont, entCacheWPos
 local lastArrowText = nil
 
@@ -282,6 +283,22 @@ local function tryStartSharedArrow(e, name)
 end
 
 ns.PointSharedArrow = tryStartSharedArrow
+
+function ns.WaypointNow()
+    if not (C_Map and C_Map.HasUserWaypoint and C_Map.GetUserWaypoint) then return end
+    if not ns.IsTruthySafeValue(ns.UnwrapSafeValue(C_Map.HasUserWaypoint)) then return end
+    local point = ns.UnwrapSafeValue(C_Map.GetUserWaypoint)
+    local pos = type(point) == "table" and point.position or nil
+    if type(pos) ~= "table" then return end
+    return ns.CoerceSafeNumber(point.uiMapID), ns.CoerceSafeNumber(pos.x), ns.CoerceSafeNumber(pos.y)
+end
+
+-- false when the player has set another waypoint since: theirs stays
+function ns.WaypointStillAt(wantMap, wantX, wantY)
+    local map, x, y = ns.WaypointNow()
+    if not (map and x and y and wantMap) then return true end
+    return map == wantMap and math.abs(x - wantX) < 0.002 and math.abs(y - wantY) < 0.002
+end
 ns.PlayerMapSpot = EntranceArrowNavigator.resolvePlayerMapPos
 ns.WorldFromMap = EntranceArrowNavigator.resolveWorldPos
 ns.ZoneName = EntranceArrowNavigator.resolveZoneName
@@ -309,6 +326,7 @@ function ns.StartEntrance(d, entrance)
     local name = translationHelper(ns.EntranceName(d, e))
     if tryStartSharedArrow(e, name) then
         usedSharedArrow = true
+        pinMap, pinX, pinY = tonumber(e.map), tonumber(e.x) / 100, tonumber(e.y) / 100
     else
         usedSharedArrow = false
         if not windowFrame then EntranceArrowNavigator.createPrimaryWidget() end
@@ -323,7 +341,7 @@ function ns.StopEntrance(quiet)
     targetKey, targetEntrance = nil, nil
     if usedSharedArrow then
         usedSharedArrow = false
-        ns.ClearSharedArrow()
+        if ns.WaypointStillAt(pinMap, pinX, pinY) then ns.ClearSharedArrow() end
     end
     if windowFrame then windowFrame:Hide() end
     if not quiet then ns.Print(L.ENTRANCE_STOP) end
@@ -333,7 +351,7 @@ function ns.EntranceActive()
     if not targetKey then return false end
     if usedSharedArrow and C_Map and type(C_Map.HasUserWaypoint) == "function" then
         local okHas, has = pcall(C_Map.HasUserWaypoint)
-        if okHas and has == false then
+        if (okHas and has == false) or not ns.WaypointStillAt(pinMap, pinX, pinY) then
             targetKey, targetEntrance, usedSharedArrow = nil, nil, false
             return false
         end

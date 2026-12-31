@@ -1,7 +1,7 @@
 local _, ns = ...
 local L = ns.L
 local frame = CreateFrame("Frame")
-local segmentStart, inWorld
+local segmentStart, inWorld, lateStart
 local waiting = {}
 
 local function patternFor(format)
@@ -458,6 +458,81 @@ local function resumeMissing()
     end
 end
 
+local function clock(seconds)
+    return ("%d:%02d"):format(math.floor(seconds / 60), seconds % 60)
+end
+ns.RunClock = clock
+
+-- Called for every kill the game confirms. The first time counts: looking at the body again reports it once more.
+function ns.NoteRunKill(dungeon, step)
+    local run = ns.char and ns.char.earningsRun
+    if not run or not dungeon or not step then return end
+    local at = run.elapsed + (segmentStart and math.max(0, GetTime() - segmentStart) or 0)
+    at = math.floor(at)
+    local kills = run.kills or {}
+    run.kills = kills
+    for _, kill in ipairs(kills) do
+        if kill.key == dungeon.key and kill.id == step.id then return end
+    end
+    kills[#kills + 1] = { key = dungeon.key, id = step.id, name = ns.GetLocalizedText(step.name), at = at }
+
+    -- A record needs every required boss in this one visit, watched from the entrance on.
+    if run.late or not ns.IsBossEncounterStep(step) then return end
+    local killed = {}
+    for _, kill in ipairs(kills) do
+        if kill.key ~= dungeon.key then return end
+        killed[kill.id] = true
+    end
+    for _, other in ipairs(dungeon.steps) do
+        if ns.IsBossEncounterStep(other) and not killed[other.id] then return end
+    end
+    run.clear = { key = dungeon.key, seconds = math.max(1, at) }
+end
+
+local function noteRecord(run, entry)
+    entry.kills, entry.deaths = run.kills, run.deaths
+    local clear, first = run.clear, run.kills and run.kills[1]
+    local key = clear and clear.key or (first and first.key)
+    if not key then return end
+    -- Kept apart from the list of recent runs, which drops its oldest entries.
+    if type(ns.char.dungeonBest) ~= "table" then ns.char.dungeonBest = {} end
+    local best = ns.char.dungeonBest[key]
+    local old = type(best) == "table" and tonumber(best.seconds) or nil
+    if clear then
+        entry.clear = clear.seconds
+        if not old or clear.seconds < old then
+            ns.char.dungeonBest[key] = { seconds = clear.seconds, ended = run.ended, deaths = run.deaths }
+            entry.record, entry.previous = old and "new" or "first", old
+        end
+    end
+    entry.best = entry.record and clear.seconds or old
+end
+
+function ns.RunRecordText(entry)
+    local parts = {}
+    if entry.record == "new" then
+        parts[1] = "|cffffd24a" .. L.EARN_BEST_NEW:format(clock(entry.best), clock(entry.previous)) .. "|r"
+    elseif entry.record == "first" then
+        parts[1] = "|cffffd24a" .. L.EARN_BEST_FIRST:format(clock(entry.best)) .. "|r"
+    else
+        if entry.clear then parts[#parts + 1] = L.EARN_CLEAR:format(clock(entry.clear)) end
+        if entry.best then parts[#parts + 1] = L.EARN_BEST:format(clock(entry.best)) end
+    end
+    if entry.deaths then parts[#parts + 1] = L.EARN_DEATHS:format(entry.deaths) end
+    return table.concat(parts, "  ·  ")
+end
+
+function ns.RunKillName(kill)
+    for _, dungeon in ipairs(ns.Dungeons or {}) do
+        if dungeon.key == kill.key then
+            for _, step in ipairs(dungeon.steps) do
+                if step.id == kill.id then return ns.GetLocalizedText(step.name) end
+            end
+        end
+    end
+    return kill.name or "?"
+end
+
 local function report(run, t)
     local seconds = math.max(1, math.floor(run.elapsed))
     local total = run.cash + t.vendor
@@ -480,6 +555,9 @@ local function report(run, t)
         useAuction = run.useAuction, details = t.details, unknown = t.unknown, kind = run.kind, audit = run.audit }
     updateNet(entry)
     ns.EarningsLines(entry, lines, false)
+    noteRecord(run, entry)
+    local record = ns.RunRecordText(entry)
+    if record ~= "" then lines[#lines + 1] = record end
     local index = 1
     while history[index] and history[index].number > entry.number do index = index + 1 end
     table.insert(history, index, entry)
@@ -545,6 +623,7 @@ local function location()
     local inside = kind == "party" or kind == "raid"
     if not kind or (inside and (not name or not mapID)) then return end
     local run = ns.char.earningsRun
+    if run and run.dead and not ns.IsTruthySafeValue(ns.UnwrapSafeValue(UnitIsDeadOrGhost, "player")) then run.dead = nil end
     if run and (not inside or mapID ~= run.mapID or (run.kind and run.kind ~= kind)) then
         pause()
 
@@ -563,6 +642,7 @@ local function location()
     if inside then
         if not run then
             ns.char.earningsRun = { name = name, mapID = mapID, kind = kind, elapsed = 0, cash = 0, items = {},
+                deaths = 0, late = lateStart or nil,
                 tracking = true, startGold = wallet(), bags = ns.UnwrapSafeValue(countInventory), casts = {} }
         end
         if not segmentStart then trackUse(true) end
@@ -572,7 +652,7 @@ end
 
 function ns.SetDungeonSettlementEnabled(enabled)
     ns.db.dungeonSettlement = enabled
-    if enabled then resumeMissing(); location() else
+    if enabled then lateStart = true; resumeMissing(); location() else
         ns.char.earningsRun, ns.char.earningsPending = nil, nil
         pause()
         if ns.HideEarningsToast then ns.HideEarningsToast() end
@@ -582,7 +662,7 @@ function ns.SetDungeonSettlementEnabled(enabled)
 end
 
 for _, event in ipairs({ "PLAYER_ENTERING_WORLD", "PLAYER_LEAVING_WORLD", "PLAYER_LOGOUT", "ZONE_CHANGED_NEW_AREA",
-    "PLAYER_UNGHOST", "PLAYER_ALIVE", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "ITEM_DATA_LOAD_RESULT", "GET_ITEM_INFO_RECEIVED" }) do
+    "PLAYER_UNGHOST", "PLAYER_ALIVE", "PLAYER_DEAD", "CHAT_MSG_LOOT", "CHAT_MSG_MONEY", "ITEM_DATA_LOAD_RESULT", "GET_ITEM_INFO_RECEIVED" }) do
     pcall(frame.RegisterEvent, frame, event)
 end
 frame:SetScript("OnEvent", function(_, event, message, castGUID, spellID)
@@ -591,6 +671,8 @@ frame:SetScript("OnEvent", function(_, event, message, castGUID, spellID)
         inWorld = false
     elseif event == "PLAYER_ENTERING_WORLD" then
         inWorld = true
+        -- The first two arguments: just logged in, just reloaded. A run that starts there has no known beginning.
+        lateStart = message == true or castGUID == true
         if not itemFormats then prepareFormats() end
         if ns.db then
             if ns.db.dungeonSettlement then
@@ -605,6 +687,11 @@ frame:SetScript("OnEvent", function(_, event, message, castGUID, spellID)
         end
         location()
         if C_Timer and C_Timer.After then C_Timer.After(0.5, location) end
+    elseif event == "PLAYER_DEAD" then
+        local run = ns.char and ns.char.earningsRun
+        if segmentStart and run and not run.dead then
+            run.dead, run.deaths = true, (run.deaths or 0) + 1
+        end
     elseif event == "UNIT_SPELLCAST_SUCCEEDED" or transfers[event] then
         local run = ns.char and ns.char.earningsRun
         if segmentStart and run then

@@ -401,6 +401,17 @@ local function refreshHistory()
         y = y + 21
     end
 
+    local record = ns.RunRecordText(active)
+    if record ~= "" then
+        pushSection(L.EARN_RECORD_TITLE, 1, 0.82, 0.29)
+        pushRow(record, "", "", 0.83, 0.65, 0.29)
+        if active.kills and not active.clear then pushRow("|cff8fa4b4" .. L.EARN_NO_CLEAR .. "|r", "", "", 0.55, 0.58, 0.62) end
+    end
+    if active.kills and #active.kills > 0 then
+        pushSection(L.EARN_KILLS_TITLE, 0.56, 0.82, 0.96)
+        for _, kill in ipairs(active.kills) do pushRow(ns.RunKillName(kill), "", ns.RunClock(kill.at), 0.38, 0.62, 0.78) end
+    end
+
     if active.audit and type(active.audit.rows) == "table" then
         local hasAudit = false
         for _, row in ipairs(active.audit.rows) do
@@ -605,6 +616,7 @@ end
 
 local toast, queue = nil, {}
 local DEFAULT_LIFETIME, width = 10, 436
+local TOAST_KILLS = 14
 
 local function settlementDuration()
     local raw = ns.db and ns.db.settlementDuration
@@ -666,6 +678,18 @@ function ns.RefreshEarningsToast()
     f.wallet:SetText(L.EARN_DELTA .. "  " .. (a and a.delta and money(a.delta) or "—"))
     f.supply:SetText(L.EARN_SUPPLY .. (a and a.hasBags and (" ×" .. a.used .. "  " .. money(a.cost)) or "  —"))
     f.hint:SetText((mark ~= "" and L.EARN_APPROX .. "  ·  " or "") .. L.EARN_HINT)
+    local record, kills = ns.RunRecordText(entry), entry.kills or {}
+    f.record:SetText(record)
+    local shown = #kills > TOAST_KILLS and TOAST_KILLS - 1 or #kills
+    for i, cell in ipairs(f.kills) do
+        local kill = i <= shown and kills[i]
+        cell:SetText(kill and ("|cffffd24a" .. ns.RunClock(kill.at) .. "|r  " .. ns.RunKillName(kill))
+            or (i == shown + 1 and #kills > shown and L.EARN_KILLS_MORE:format(#kills - shown)) or "")
+    end
+    local extra = (record ~= "" and 19 or 0) + math.ceil(math.min(#kills, TOAST_KILLS) / 2) * 16
+    f:SetHeight(132 + extra)
+    f.hint:ClearAllPoints()
+    f.hint:SetPoint("TOPLEFT", 14, -(102 + extra))
     for _, label in ipairs(f.labels) do ns.UIKit:FitFontString(label, label:GetWidth()) end
 end
 
@@ -700,7 +724,15 @@ local function makeToast()
     f.wallet = label("GameFontHighlightSmall", 16, 80, 198, theme.textBody)
     f.supply = label("GameFontHighlightSmall", 228, 80, 194, theme.textBody)
     f.hint = label("GameFontHighlightSmall", 14, 102, width - 28, theme.textMuted, "CENTER")
-    f.labels = { f.title, f.profit, f.rate, f.wallet, f.supply, f.hint }
+    f.record = label("GameFontHighlightSmall", 16, 102, width - 32, theme.textBody)
+    f.labels = { f.title, f.profit, f.rate, f.wallet, f.supply, f.hint, f.record }
+    f.kills = {}
+    for i = 1, TOAST_KILLS do
+        local right = i % 2 == 0
+        local cell = label("GameFontHighlightSmall", right and 228 or 16, 121 + math.floor((i - 1) / 2) * 16,
+            right and 194 or 198, theme.textBody)
+        f.kills[i], f.labels[#f.labels + 1] = cell, cell
+    end
     local divider = f:CreateTexture(nil, "ARTWORK")
     divider:SetColorTexture(unpack(theme.border))
     divider:SetPoint("TOP", 0, -39)

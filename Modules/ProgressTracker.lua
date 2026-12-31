@@ -30,6 +30,7 @@ local DEFAULTS = {
     mapStyle = "blizzard",
     viewOfficial = false,
     dungeonSettlement = true, settlementAuction = false, settlementDuration = 10,
+    tacticTalks = true,
     instanceCapBadge = true, instanceEntries = {},
     showPlayerLoc = true, indoorGps = true, sharePlayerLoc = true, playerArrowStyle = "cyan",
     fieldMap = false, fieldSize = 240, fieldOpacity = 0.65, fieldZoom = 1, fieldStyle = "default", fieldMapKey = "",
@@ -989,6 +990,7 @@ function ns.SetRouteStepCompleted(dataEntry, i, value, auto)
     if value then
         if auto then
             recentKills[dataEntry.key .. ":" .. step.id] = time()
+            if ns.NoteRunKill then ns.NoteRunKill(dataEntry, step) end
             if dataEntry.raidSize then
                 local lock = DungeonProgressTracker.raidLockFor(dataEntry)
                 if lock then lock.killed[step.id] = true end

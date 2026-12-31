@@ -13,7 +13,7 @@ local SAME_REENTRY_SEC = 1500
 local MAX_ENTRIES = 60
 local ACCENT = { 0.92, 0.51, 0.49 }
 
-local lastResetAt = 0
+local enteredAt = 0
 local lastInsideKey = nil
 local lastInsideAt = 0
 local currentDungeon = nil
@@ -61,6 +61,19 @@ local function dungeonKey(instID, name)
     return "n" .. tostring(name or "")
 end
 
+-- The last run of each dungeon by this character: its id once known, and when the player was last seen inside.
+-- Kept apart from the entries, which are dropped after an hour however long the run goes on.
+local function runsTable(fresh)
+    local char = type(ns.char) == "table" and ns.char or InstanceCap
+    if fresh or type(char.instanceRuns) ~= "table" then char.instanceRuns = {} end
+    return char.instanceRuns
+end
+
+local function stillInside(now)
+    local run = currentDungeon and runsTable()[currentDungeon]
+    if run then run.seen = now or nowSec() end
+end
+
 function InstanceCap.Prune(now)
     local list = entriesTable()
     if not list then return {} end
@@ -76,42 +89,39 @@ function InstanceCap.Prune(now)
     return list
 end
 
-function InstanceCap.RecordEntry(instName, instID, uid, now)
+-- at: when the player came in, if that was before now
+function InstanceCap.RecordEntry(instName, instID, uid, now, at)
     local list = InstanceCap.Prune(now)
     now = tonumber(now) or nowSec()
     instName = ns.CoerceSafeString and ns.CoerceSafeString(instName) or (type(instName) == "string" and instName or "")
     instID = ns.CoerceSafeNumber and ns.CoerceSafeNumber(instID) or tonumber(instID) or 0
     uid = ns.CoerceSafeString and ns.CoerceSafeString(uid) or (type(uid) == "string" and uid or nil)
     if instName == "" and instID == 0 then return false end
+    if uid == "" then uid = nil end
 
-    local key = (uid and uid ~= "") and (tostring(instID) .. ":" .. uid) or (tostring(instID) .. ":" .. instName)
+    local key = uid and (tostring(instID) .. ":" .. uid) or (tostring(instID) .. ":" .. instName)
     if lastInsideKey == key and (now - lastInsideAt) < 15 then
         lastInsideAt = now
         return false
     end
 
-    local latest
-    local dungeon = dungeonKey(instID, instName)
-    for i = #list, 1, -1 do
-        if dungeonKey(list[i].instID, list[i].name) == dungeon then
-            latest = list[i]
-            break
-        end
-    end
-    if latest and latest.ts and latest.ts >= lastResetAt then
-        if uid and uid ~= "" and latest.uid == uid and latest.instID == instID then
-            lastInsideKey, lastInsideAt = key, now
-            return false
-        end
-        if (not uid or uid == "") and latest.instID == instID and latest.name == instName
-            and (now - latest.ts) < SAME_REENTRY_SEC then
+    -- Walking back in after a death or a reload is the same run: the same id, or no id to tell and not away for long.
+    local runs, dungeon = runsTable(), dungeonKey(instID, instName)
+    local run = runs[dungeon]
+    if type(run) == "table" then
+        local same
+        if uid and run.uid then same = uid == run.uid
+        else same = now - (tonumber(run.seen) or 0) < SAME_REENTRY_SEC end
+        if same then
+            run.uid, run.seen = run.uid or uid, now
             lastInsideKey, lastInsideAt = key, now
             return false
         end
     end
+    runs[dungeon] = { uid = uid, seen = now }
 
     list[#list + 1] = {
-        ts = now,
+        ts = at or now,
         name = instName ~= "" and instName or ("#" .. tostring(instID)),
         instID = instID,
         uid = uid,
@@ -125,9 +135,9 @@ function InstanceCap.RecordEntry(instName, instID, uid, now)
 end
 
 function InstanceCap.MarkReset(now)
-    lastResetAt = tonumber(now) or nowSec()
+    runsTable(true)
     lastInsideKey = nil
-    InstanceCap.RefreshUI(lastResetAt)
+    InstanceCap.RefreshUI(tonumber(now) or nowSec())
 end
 
 function InstanceCap.Groups(now)
@@ -493,15 +503,20 @@ function InstanceCap.RefreshUI(now)
     startTicker()
 end
 
-local function checkCurrentZone()
-    if type(IsInInstance) ~= "function" then return end
-    local ok, inInst, instType = pcall(IsInInstance)
-    if not ok or not inInst or instType ~= "party" then
-        lastInsideKey = nil
-        currentDungeon = nil
-        InstanceCap.RefreshUI()
-        return
+-- The id of this run, told by an enemy of this map. Anything else (a pet, a target from outside) says nothing.
+local function runID(instID)
+    if type(UnitGUID) ~= "function" or not ns.InstanceUIDFromGUID then return nil end
+    for _, unit in ipairs({ "target", "mouseover" }) do
+        local guid = ns.CoerceSafeString(ns.UnwrapSafeValue(UnitGUID, unit))
+        local map = guid and tonumber(guid:match("^%a+%-%d+%-%d+%-(%d+)%-%d+%-"))
+        if map and map == instID and ns.IsTruthySafeValue(ns.UnwrapSafeValue(UnitCanAttack, "player", unit)) then
+            local uid = ns.InstanceUIDFromGUID(guid)
+            if uid then return uid end
+        end
     end
+end
+
+local function whereAmI()
     local instName, instID = "", 0
     if type(GetInstanceInfo) == "function" then
         local okI, n, _, _, _, _, _, _, id = pcall(GetInstanceInfo)
@@ -510,12 +525,32 @@ local function checkCurrentZone()
             instID = ns.CoerceSafeNumber and ns.CoerceSafeNumber(id) or tonumber(id) or 0
         end
     end
-    local uid
-    if type(UnitGUID) == "function" and ns.InstanceUIDFromGUID then
-        uid = ns.InstanceUIDFromGUID(UnitGUID("target")) or ns.InstanceUIDFromGUID(UnitGUID("mouseover"))
+    return instName, instID
+end
+
+-- The first enemy settles it: a new id means the leader had reset the dungeon and this is another run after all.
+local function learnRun()
+    if not currentDungeon then return end
+    local instName, instID = whereAmI()
+    if dungeonKey(instID, instName) ~= currentDungeon then return end
+    local uid = runID(instID)
+    if uid then InstanceCap.RecordEntry(instName, instID, uid, nil, enteredAt) end
+end
+
+local function checkCurrentZone()
+    stillInside()
+    if type(IsInInstance) ~= "function" then return end
+    local ok, inInst, instType = pcall(IsInInstance)
+    if not ok or not inInst or instType ~= "party" then
+        lastInsideKey = nil
+        currentDungeon = nil
+        InstanceCap.RefreshUI()
+        return
     end
+    local instName, instID = whereAmI()
+    if currentDungeon ~= dungeonKey(instID, instName) then enteredAt = nowSec() end
     currentDungeon = dungeonKey(instID, instName)
-    if not InstanceCap.RecordEntry(instName, instID, uid) then InstanceCap.RefreshUI() end
+    if not InstanceCap.RecordEntry(instName, instID, runID(instID)) then InstanceCap.RefreshUI() end
 end
 
 local ef = type(CreateFrame) == "function" and CreateFrame("Frame") or nil
@@ -525,11 +560,18 @@ if ef then
     pcall(ef.RegisterEvent, ef, "GROUP_ROSTER_UPDATE")
     pcall(ef.RegisterEvent, ef, "PLAYER_REGEN_DISABLED")
     pcall(ef.RegisterEvent, ef, "PLAYER_REGEN_ENABLED")
+    pcall(ef.RegisterEvent, ef, "PLAYER_TARGET_CHANGED")
+    pcall(ef.RegisterEvent, ef, "PLAYER_LOGOUT")
     ef:SetScript("OnEvent", function(_, ev)
         if ev == "PLAYER_ENTERING_WORLD" or ev == "ZONE_CHANGED_NEW_AREA" then
             checkCurrentZone()
             InstanceCap.CheckReady()
+        elseif ev == "PLAYER_TARGET_CHANGED" then
+            learnRun()
+        elseif ev == "PLAYER_LOGOUT" then
+            stillInside()
         else
+            stillInside()
             InstanceCap.RefreshUI()
             if ev == "PLAYER_REGEN_ENABLED" then InstanceCap.CheckReady() end
         end

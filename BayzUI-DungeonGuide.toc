@@ -73,6 +73,7 @@ UI\OfficialMap.lua
 UI\RoomGuide.lua
 UI\TacticScene.lua
 UI\RaidTacticsView.lua
+UI\TacticDraw.lua
 UI\OptionsWindow.lua
 UI\HUD.lua
 UI\WorldMapPins.lua
