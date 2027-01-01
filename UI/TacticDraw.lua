@@ -776,6 +776,11 @@ function Draw.ViewChanged(reason)
         changed()
         return
     end
+    -- another boss or step is opened to draw on it, so it stands still like the one before
+    if reason == "view" and editing and not (theirs and theirs.joined) then
+        local v = view()
+        if v and v.playing then ns.RaidTacticsView.SetAnimPlaying(false) end
+    end
     if reason == "view" and theirs and theirs.joined then
         Draw.Unfollow() -- looks around alone; the chip brings back
     elseif live then
