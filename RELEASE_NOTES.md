@@ -1,15 +1,15 @@
-# v1.0.9
+# v1.0.10
 
 ### 한국어
-- 추가: 진행 중인 퀘스트마다 다른 색을 씁니다. 퀘스트 목록, 보스 표시 옆 점, 지도의 퀘스트 위치가 같은 색으로 이어집니다.
-- 추가: 입장 횟수를 다 쓴 던전에 다시 들어갈 수 있게 되면 글과 소리로 알려 줍니다. 설정에서 끌 수 있습니다.
-- 변경: 입장 횟수 배지를 숨기면 새 던전에 입장할 때까지 숨긴 상태를 유지합니다.
-- 수정: 티어 토큰의 직업 구분과 잘못된 한국어 이름을 고쳤습니다.
-- 데이터: 빠져 있던 공격대와 던전 전리품을 채우고, 아직 열리지 않은 곳의 정보를 정리했습니다.
+- 추가: 공략 지도에 직접 그릴 수 있습니다. 펜, 화살표, 원, 글, 지우개, 징표를 쓸 수 있고 공략 단계마다 저장됩니다.
+- 추가: 공격대장, 부공격대장, 파티장은 그림을 일행과 함께 볼 수 있습니다. 같은 애드온을 쓰는 사람에게 보이며 우두머리 전투 중에는 멈춥니다.
+- 추가: 던전 최고 기록을 남깁니다. 완료 시간, 우두머리별 처치 시각, 죽은 횟수를 보여 줍니다.
+- 수정: 죽거나 다시 접속해 같은 던전에 돌아왔을 때 입장 횟수가 잘못 세어지던 문제를 고쳤습니다.
+- 수정: 던전에 들어갈 때 직접 찍은 지도 핀이 지워지던 문제를 고쳤습니다.
 
 ### English
-- Added: each quest you are on has its own colour. The quest list, the dots next to boss markers and the quest spots on the map all share it.
-- Added: a text and sound alert when a dungeon whose entries you had used up is open to you again. You can turn it off in the options.
-- Changed: once hidden, the entry count badge stays hidden until you enter a new dungeon.
-- Fixed: class groups on tier tokens and several wrong Korean names.
-- Data: added missing raid and dungeon loot, and cleaned up entries for places that are not open yet.
+- Added: draw on the tactic maps with a pen, arrows, circles, text, an eraser and raid markers. Drawings are saved for each step.
+- Added: raid leaders, assistants and party leaders can share the drawing with the group. It is shown to players with this addon and pauses during boss fights.
+- Added: dungeon records with your best time, the time of each boss kill and your deaths.
+- Fixed: coming back to the same dungeon after a death or a reconnect could count as a new entry.
+- Fixed: entering a dungeon removed a map pin you had set yourself.
